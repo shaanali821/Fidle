@@ -52,7 +52,7 @@ const joinedSpaces = () => state.spaces.filter(space => state.user.joined.includ
 const spaceIcon = space => '<span class="space-icon ' + space.color + '">' + icon(space.icon) + '</span>';
 
 function avatar(writer, size = '') {
-  const url = writer.photoUrl || (writer.avatar !== 'guest' ? '/assets/' + writer.avatar + '.jpg' : '');
+  const url = (writer.photoUrl && new URL(writer.photoUrl,fidleConnection.origin).href) || (writer.avatar !== 'guest' ? './assets/' + writer.avatar + '.jpg' : '');
   if (url) return '<img class="avatar ' + size + '" src="' + escape(url) + '" alt="" width="38" height="38">';
   const initials = writer.name.split(/\s+/).slice(0,2).map(word => Array.from(word)[0]).join('').toUpperCase();
   return '<span class="avatar ' + size + '" aria-hidden="true">' + escape(initials) + '</span>';
@@ -280,7 +280,7 @@ async function pollChat() {
   panel.dataset.loading = 'true';
   try {
     const query = new URLSearchParams({room:panel.dataset.room,after:panel.dataset.cursor});
-    const response = await fetch('/api/chat?' + query);
+    const response = await fidleConnection.request('/api/chat?' + query);
     if (!response.ok) throw new Error();
     applyChat(panel,await response.json());
   } catch {
@@ -300,7 +300,7 @@ async function sendChat(form) {
   submit.disabled = true;
   error.textContent = '';
   try {
-    const response = await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    const response = await fidleConnection.request('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
       room:panel.dataset.room, cursor:Number(panel.dataset.cursor), text
     })});
     const result = await response.json();
@@ -371,7 +371,8 @@ function authPage(signup) {
   const enabled = state.authProviders ?? {};
   const social = [['google','Google','G'],['facebook','Facebook','f']].map(([key,label,mark]) => {
     const content = '<span class="provider-mark ' + key + '" aria-hidden="true">' + mark + '</span>Continue with ' + label;
-    return enabled[key] ? '<a class="button outline" href="/auth/' + key + '/start">' + content + '</a>'
+    return enabled[key] ? (fidleConnection.pages ? action('Continue with ' + label,'provider',{id:key,className:'button outline'})
+      : '<a class="button outline" href="/auth/' + key + '/start">' + content + '</a>')
       : '<button class="button outline" type="button" disabled>' + content + '</button>';
   }).join('');
   const providerErrors = {unavailable:'That sign-in option is awaiting setup.',expired:'The sign-in request expired. Start again.',cancelled:'Sign-in was cancelled.',failed:'Couldn’t sign in. Try again.'};
@@ -560,7 +561,7 @@ function notice(message) {
 async function refresh() {
   if (mutating) return;
   const start = revision;
-  const response = await fetch('/api/state');
+  const response = await fidleConnection.request('/api/state');
   if (!response.ok) throw new Error('Fidle couldn’t load. Try refreshing the page.');
   const snapshot = await response.json();
   if (start !== revision || mutating) return;
@@ -573,7 +574,7 @@ async function mutate(name, data) {
   mutating = true;
   revision++;
   try {
-    const response = await fetch('/api/' + name,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    const response = await fidleConnection.request('/api/' + name,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
     const next = await response.json();
     if (!response.ok) throw new Error(next.error);
     state = next;
@@ -592,7 +593,8 @@ document.addEventListener('click',async event => {
   if (!button || !state) return;
   const {action: name, id} = button.dataset;
   try {
-    if (name === 'compose') {
+    if (name === 'provider') await fidleConnection.signIn(id);
+    else if (name === 'compose') {
       const [page,routeId] = locationRoute().split('/');
       const privateId = page === 'community' ? routeId : page === 'post' ? state.posts.find(post => post.id === routeId)?.communityId : undefined;
       compose(id || (page === 'space' ? routeId : ''),false,getCommunity(privateId));
@@ -761,4 +763,4 @@ window.addEventListener('focus',() => {
 });
 document.addEventListener('visibilitychange',pollChat);
 setInterval(pollChat,2000);
-refresh().catch(error => {main.innerHTML = empty('Fidle couldn’t load',error.message);});
+fidleConnection.resume().then(refresh).catch(error => {main.innerHTML = empty('Fidle couldn’t load',error.message);});

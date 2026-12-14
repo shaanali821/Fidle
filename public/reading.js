@@ -31,7 +31,7 @@
     const previous = reported.get(progress.id) ?? 0;
     if (activeMs - previous < minimumIncrease) return;
     reported.set(progress.id,activeMs);
-    fetch('/api/read',{
+    fidleConnection.request('/api/read',{
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({id:progress.id,activeMs}),

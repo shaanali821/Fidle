@@ -1,14 +1,16 @@
 import {createService,fail,initialState,requestData} from './fidle.mjs';
 import {checkPassword,createPassword,credentials,limitRequests,sessionKey} from './accounts.mjs';
 import {handleOAuth,providers} from './oauth.mjs';
+import {beginPagesSignIn,finishPagesSignIn,pagesOrigin,pagesRequest,sessionHeader} from './pages.mjs';
 import assets from './site-assets.mjs';
 
 const dictionaries = {user:'users',session:'sessions',chat:'chats'};
 const collections = {post:'posts',space:'spaces',community:'communities',invite:'invites'};
 const maxRetries = 8;
 
-function apiResponse(result,cookies = []) {
+function apiResponse(result,cookies = [],token) {
   const headers = new Headers({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+  if (token) headers.set(sessionHeader,token);
   for (const cookie of cookies) headers.append('Set-Cookie',cookie);
   if (result.status === 204) return new Response(null,{status:204,headers});
   headers.set('Content-Type','application/json; charset=utf-8');
@@ -16,6 +18,10 @@ function apiResponse(result,cookies = []) {
 }
 
 function tokenFrom(request) {
+  if (pagesRequest(request)) {
+    const token = request.headers.get('Authorization')?.match(/^Bearer ([0-9a-f-]{36})$/)?.[1];
+    return {token,accountCookie:true,pages:true};
+  }
   const header = request.headers.get('cookie') ?? '';
   const url = new URL(request.url);
   const local = url.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(url.hostname);
@@ -39,7 +45,7 @@ function guestCookies(token) {
 }
 
 async function readState(db, token, accountId, room, cursor = 0, inviteToken) {
-  const key = token ? await sessionKey(token) : '';
+  const key = token?.startsWith('sha256:') ? token : token ? await sessionKey(token) : '';
   const queries = [
     db.prepare('SELECT revision FROM fidle_revision WHERE id = 1'),
     db.prepare(`SELECT kind,id,value FROM fidle_records
@@ -84,7 +90,7 @@ async function readState(db, token, accountId, room, cursor = 0, inviteToken) {
   return {revision,state,previous,account,accountId};
 }
 
-async function writeState(db, {revision,state,previous,account,accountId}) {
+async function writeState(db, {revision,state,previous,account,accountId,pagesGrant}) {
   const writeId = crypto.randomUUID();
   const statements = [db.prepare('UPDATE fidle_revision SET revision = revision + 1, write_id = ? WHERE id = 1 AND revision = ?')
     .bind(writeId,revision)];
@@ -129,6 +135,7 @@ async function writeState(db, {revision,state,previous,account,accountId}) {
     }
   }
   if (account) put('account',accountId,account);
+  if (pagesGrant) put('pages-finish',pagesGrant.id,pagesGrant.value);
   for (const key of previous.keys()) {
     const [kind,id] = key.split('/');
     statements.push(remove.bind(kind,id,writeId));
@@ -142,38 +149,56 @@ function accountBody(body,signedIn,env) {
   return body;
 }
 
-async function accountSession(request,env,action,identity) {
-  const {token,accountCookie,legacyGuest} = tokenFrom(request);
+async function accountSession(request,env,action,identity,pagesAttempt) {
+  const {token,accountCookie,legacyGuest,pages} = pagesAttempt
+    ? {token:pagesAttempt.sessionRef,accountCookie:true,pages:true}
+    : tokenFrom(request);
+  const code = pagesAttempt && crypto.randomUUID();
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     const context = await readState(env.DB,token,identity?.id);
     const service = createService(context.state);
     let auth;
     let cookies;
     let signedIn = true;
+    let nextToken;
     if (action === 'signout') {
       if (token) delete context.state.sessions[token];
       auth = service.authenticate(undefined);
-      cookies = guestCookies(auth.session);
+      nextToken = auth.session;
+      cookies = guestCookies(nextToken);
       signedIn = false;
     } else {
       if (action === 'signup' && context.account) fail(409,'That username is taken.');
       if (action === 'signin' && (!context.account || context.account.hash !== identity.hash)) fail(401,'Username or password is incorrect.');
       if (!context.account) {
-        auth = service.authenticate(token,accountCookie,legacyGuest,context.previous.has('session/' + token));
+        auth = service.authenticate(token,sessionCookieType(context,token,pages,accountCookie),legacyGuest,context.previous.has('session/' + token));
         if (auth.signedIn) fail(409,'Sign out of this account before creating another.');
         if (identity.name) auth.user.name = identity.name;
         context.account = {userId:auth.user.id,...identity.password};
       }
       const user = context.state.users[context.account.userId];
       if (!user) fail(401,'Could not open that account.');
-      const session = service.rotateSession(auth,token,user.id);
-      auth = {user};
-      cookies = [sessionCookie('fidle','',0),sessionCookie('__Host-fidle-guest','',0),sessionCookie('__Host-fidle-account',session,2592000)];
+      auth = {user,...(auth?.session && {session:auth.session})};
+      if (pagesAttempt) {
+        delete context.state.sessions[token];
+        if (auth.session) delete context.state.sessions[auth.session];
+        context.pagesGrant = {
+          id:await sessionKey(code + '.' + pagesAttempt.challenge),
+          value:{userId:user.id,expires:Date.now()+120000}
+        };
+      } else {
+        nextToken = service.rotateSession(auth,token,user.id);
+        cookies = [sessionCookie('fidle','',0),sessionCookie('__Host-fidle-guest','',0),sessionCookie('__Host-fidle-account',nextToken,2592000)];
+      }
     }
     const [commit] = await writeState(env.DB,context);
-    if (commit.meta.changes === 1) return {body:accountBody(service.snapshot(auth.user),signedIn,env),cookies};
+    if (commit.meta.changes === 1) return {body:accountBody(service.snapshot(auth.user),signedIn,env),cookies:pages ? [] : cookies,token:pages ? nextToken : undefined,code};
   }
   fail(503,'Fidle is busy. Please try again.');
+}
+
+function sessionCookieType(context,token,pages,accountCookie) {
+  return pages ? context.state.sessions[token]?.guest !== true : accountCookie;
 }
 
 async function handleAccount(request,url,env) {
@@ -183,7 +208,7 @@ async function handleAccount(request,url,env) {
   const data = await requestData(request,4096);
   if (action === 'signout') {
     const result = await accountSession(request,env,action);
-    return apiResponse(result,result.cookies);
+    return apiResponse(result,result.cookies,result.token);
   }
   const input = credentials(data,action === 'signup');
   if (action === 'signin') await limitRequests(env.DB,request,'username',input.id);
@@ -195,12 +220,12 @@ async function handleAccount(request,url,env) {
     ? {id:input.id,name:input.name,password:createPassword(input.password)}
     : {id:input.id,hash:account.hash};
   const result = await accountSession(request,env,action,identity);
-  return apiResponse(result,result.cookies);
+  return apiResponse(result,result.cookies,result.token);
 }
 
 async function handleApi(request, url, env) {
   const db = env.DB;
-  const {token,accountCookie,legacyGuest} = tokenFrom(request);
+  const {token,accountCookie,legacyGuest,pages} = tokenFrom(request);
   const method = request.method;
   if (method !== 'POST' && method !== 'GET') fail(405,'Method not supported.');
   const creation = ['/api/space','/api/community','/api/invite','/api/post'].includes(url.pathname);
@@ -221,7 +246,7 @@ async function handleApi(request, url, env) {
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     const context = await readState(db,token,undefined,room,cursor,inviteToken);
     const service = createService(context.state);
-    const {user,session,signedIn,migrated} = service.authenticate(token,accountCookie,legacyGuest,context.previous.has('session/' + token));
+    const {user,session,signedIn,migrated} = service.authenticate(token,sessionCookieType(context,token,pages,accountCookie),legacyGuest,context.previous.has('session/' + token));
     if (session && !guestLimited && !migrated) {
       await limitRequests(db,request,'guest');
       guestLimited = true;
@@ -231,14 +256,29 @@ async function handleApi(request, url, env) {
     if (result.body?.user) accountBody(result.body,signedIn,env);
     if (!session && !result.changed && !context.previous.has('session/' + token)) return apiResponse(result);
     const [commit] = await writeState(db,context);
-    if (commit.meta.changes === 1) return apiResponse(result,session ? guestCookies(session) : []);
+    if (commit.meta.changes === 1) return apiResponse(result,session && !pages ? guestCookies(session) : [],pages ? session : undefined);
   }
   fail(503,'Fidle is busy. Please try again.');
 }
 
 async function serve(request, env) {
   const url = new URL(request.url);
-  if (request.method === 'POST' && url.pathname.startsWith('/api/')) {
+  const api = url.pathname.startsWith('/api/');
+  const fromPages = api && pagesRequest(request);
+  if (fromPages && request.method === 'OPTIONS') {
+    return new Response(null,{status:204,headers:{
+      'Access-Control-Allow-Methods':'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers':'Authorization, Content-Type',
+      'Access-Control-Max-Age':'600'
+    }});
+  }
+  if (fromPages && request.method === 'POST' && url.pathname === '/api/pages/oauth') {
+    return apiResponse(await beginPagesSignIn(request,env,tokenFrom(request).token));
+  }
+  if (fromPages && request.method === 'POST' && url.pathname === '/api/pages/exchange') {
+    return apiResponse({status:204},[],await finishPagesSignIn(request,env));
+  }
+  if (request.method === 'POST' && api && !fromPages) {
     const origin = request.headers.get('Origin');
     if ((origin && origin !== url.origin) || request.headers.get('Sec-Fetch-Site') === 'cross-site') {
       fail(403,'Open Fidle to continue.');
@@ -247,7 +287,7 @@ async function serve(request, env) {
   if (url.pathname.startsWith('/api/auth/')) return handleAccount(request,url,env);
   if (url.pathname.startsWith('/api/')) return handleApi(request,url,env);
   if (url.pathname.startsWith('/auth/')) {
-    return handleOAuth(request,url,env,async identity => (await accountSession(request,env,'oauth',identity)).cookies);
+    return handleOAuth(request,url,env,(identity,attempt) => accountSession(request,env,'oauth',identity,attempt));
   }
   if (!['GET','HEAD'].includes(request.method)) fail(405,'Method not supported.');
   const head = request.method === 'HEAD';
@@ -276,6 +316,13 @@ export default {
       if (status === 500) console.error(error.message);
       response = apiResponse({status,body:{error:error.status ? error.message : 'Something went wrong. Try again.'}});
       if (status === 429) response.headers.set('Retry-After','900');
+    }
+    if (new URL(request.url).pathname.startsWith('/api/')) {
+      response.headers.append('Vary','Origin');
+      if (pagesRequest(request)) {
+        response.headers.set('Access-Control-Allow-Origin',pagesOrigin);
+        response.headers.set('Access-Control-Expose-Headers',sessionHeader);
+      }
     }
     response.headers.set('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'");
     response.headers.set('X-Frame-Options','DENY');

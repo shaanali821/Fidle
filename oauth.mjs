@@ -1,4 +1,5 @@
 import {encode,limitRequests,randomKey} from './accounts.mjs';
+import {pagesAttempt,pagesUrl} from './pages.mjs';
 import {fail} from './fidle.mjs';
 
 const google = {
@@ -55,7 +56,7 @@ function getAttempt(request,url) {
   }
 }
 
-async function start(url,provider,config) {
+async function start(url,provider,config,ticket) {
   const state = randomKey();
   const verifier = randomKey();
   const destination = new URL(config.authorize);
@@ -67,7 +68,7 @@ async function start(url,provider,config) {
     destination.searchParams.set('code_challenge',encode(new Uint8Array(challenge)));
     destination.searchParams.set('code_challenge_method','S256');
   }
-  const cookie = encodeURIComponent(JSON.stringify({state,verifier,provider,expires:Date.now()+600000}));
+  const cookie = encodeURIComponent(JSON.stringify({state,verifier,provider,ticket,expires:Date.now()+600000}));
   return redirect(destination.href,[attemptCookie(cookie,600)]);
 }
 
@@ -100,22 +101,30 @@ export async function handleOAuth(request,url,env,complete) {
   const [, , provider, step, extra] = url.pathname.split('/');
   if (request.method !== 'GET' || extra || !['start','return'].includes(step) || !['google','facebook'].includes(provider)) fail(404,'Page not found.');
   const config = providerConfig(provider,env);
-  if (!config) return redirect('/?auth=unavailable#signin');
+  const pagesDestination = path => new URL(path,pagesUrl).href;
   if (step === 'start') {
+    const ticket = url.searchParams.get('pages');
+    if (!config) return redirect(ticket ? pagesDestination('?auth=unavailable#signin') : '/?auth=unavailable#signin');
     await limitRequests(env.DB,request,'oauth');
-    return start(url,provider,config);
+    if (ticket && !await pagesAttempt(env.DB,ticket)) return redirect(pagesDestination('?auth=expired#signin'));
+    return start(url,provider,config,ticket);
   }
   const attempt = getAttempt(request,url);
   const clear = attemptCookie('',0);
+  const home = path => attempt?.ticket ? pagesDestination(path.slice(1)) : path;
+  if (!config) return redirect(home('/?auth=unavailable#signin'),[clear]);
   if (!attempt || attempt.provider !== provider || !Number.isSafeInteger(attempt.expires) || attempt.expires <= Date.now() || attempt.state !== url.searchParams.get('state')) {
-    return redirect('/?auth=expired#signin',[clear]);
+    return redirect(home('/?auth=expired#signin'),[clear]);
   }
-  if (!url.searchParams.get('code')) return redirect('/?auth=cancelled#signin',[clear]);
+  if (!url.searchParams.get('code')) return redirect(home('/?auth=cancelled#signin'),[clear]);
   try {
+    const pages = attempt.ticket ? await pagesAttempt(env.DB,attempt.ticket,true) : undefined;
+    if (attempt.ticket && !pages) return redirect(home('/?auth=expired#signin'),[clear]);
     const identity = await providerIdentity(provider,config,url,attempt);
-    const cookies = await complete(identity);
-    return redirect('/#profile',[clear,...cookies]);
+    const result = await complete(identity,pages);
+    if (pages) return redirect(pagesDestination('#signin/' + result.code),[clear]);
+    return redirect('/#profile',[clear,...result.cookies]);
   } catch {
-    return redirect('/?auth=failed#signin',[clear]);
+    return redirect(home('/?auth=failed#signin'),[clear]);
   }
 }

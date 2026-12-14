@@ -6,7 +6,8 @@
     "start": "node server.mjs",
     "build": "node build.mjs",
     "prestart": "npm run build",
-    "test": "npm run build && node --test test/*.test.mjs"
+    "test": "npm run build && node --test test/*.test.mjs",
+    "build:pages": "node build-pages.mjs"
   },
   "engines": {
     "node": ">=22"

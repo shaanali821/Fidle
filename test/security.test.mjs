@@ -11,7 +11,19 @@ import {DatabaseSync} from 'node:sqlite';
 
 test('sessions, community privacy, invitations, chat upgrades and request limits',async t => {
   const dir = await mkdtemp(join(tmpdir(),'fidle-test-'));
-  const child = spawn(process.execPath,['server.mjs'],{env:{...process.env,PORT:'0',FIDLE_DATA_DIR:dir,GOOGLE_CLIENT_ID:'test-client',GOOGLE_CLIENT_SECRET:'test-only'},stdio:['ignore','pipe','inherit']});
+  const providerStub = `
+    const fetchProvider = globalThis.fetch;
+    globalThis.fetch = (url, options) => {
+      if (String(url) === 'https://oauth2.googleapis.com/token') {
+        return Response.json({access_token:'local-test-access'});
+      }
+      if (String(url) === 'https://openidconnect.googleapis.com/v1/userinfo') {
+        return Response.json({sub:'local-pages-writer',name:'Pages Writer'});
+      }
+      return fetchProvider(url,options);
+    };
+  `;
+  const child = spawn(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(providerStub),'server.mjs'],{env:{...process.env,PORT:'0',FIDLE_DATA_DIR:dir,GOOGLE_CLIENT_ID:'test-client',GOOGLE_CLIENT_SECRET:'test-only'},stdio:['ignore','pipe','inherit']});
   const closed = once(child,'exit');
   t.after(async () => {child.kill(); await closed; await rm(dir,{recursive:true,force:true});});
   const lines = createInterface({input:child.stdout});
@@ -96,11 +108,6 @@ test('sessions, community privacy, invitations, chat upgrades and request limits
   assert.equal((await retired.api('state')).body.user.signedIn,false);
   assert.equal((await owner.api('auth/signin',{username,password})).body.user.id,originalId);
 
-  // Use a filled counter to check throttling without sending a burst of requests.
-  db.prepare("UPDATE fidle_auth_limits SET attempts=30 WHERE bucket LIKE 'create:%'").run();
-  const limited = await owner.api('post',{type:'Thought',text:'Another draft'});
-  assert.equal(limited.status,429);
-  assert.ok(limited.headers.get('retry-after'));
   const oauth = await fetch(origin+'/auth/google/start',{redirect:'manual'});
   assert.equal(oauth.status,303);
   const provider = new URL(oauth.headers.get('location'));
@@ -109,6 +116,52 @@ test('sessions, community privacy, invitations, chat upgrades and request limits
   assert.equal(provider.searchParams.get('redirect_uri'),origin+'/auth/google/return');
   const abandoned = await fetch(origin+'/auth/google/return',{redirect:'manual'});
   assert.equal(abandoned.headers.get('location'),'/?auth=expired#signin');
+  const pages = 'https://shaanali821.github.io';
+  const preflight = await fetch(origin+'/api/post',{method:'OPTIONS',headers:{
+    Origin:pages,'Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'authorization,content-type'
+  }});
+  assert.equal(preflight.status,204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'),pages);
+  const browser = client();
+  const pagesGuest = await browser.api('state',undefined,{Origin:pages});
+  const bearer = pagesGuest.headers.get('X-Fidle-Session');
+  assert.ok(bearer);
+  assert.equal(browser.cookies.size,0);
+  const headers = {Origin:pages,Authorization:'Bearer '+bearer};
+  assert.equal((await browser.api('state',undefined,headers)).body.user.id,pagesGuest.body.user.id);
+
+  const verifier = 'x'.repeat(43);
+  const challenge = (await sessionKey(verifier)).slice('sha256:'.length);
+  const {body:{ticket}} = await browser.api('pages/oauth',{challenge},headers);
+  assert.ok(ticket);
+  const launch = await fetch(origin+'/auth/google/start?pages='+ticket,{redirect:'manual'});
+  const state = new URL(launch.headers.get('Location')).searchParams.get('state');
+  const oauthCookie = launch.headers.getSetCookie()[0].split(';')[0];
+  const callback = await fetch(origin+'/auth/google/return?'+new URLSearchParams({state,code:'local-test'}),{
+    headers:{cookie:oauthCookie},redirect:'manual'
+  });
+  const returnUrl = new URL(callback.headers.get('Location'));
+  assert.equal(returnUrl.origin,pages);
+  assert.equal(returnUrl.pathname,'/Fidle/');
+  assert.match(returnUrl.hash,/^#signin\/[0-9a-f-]{36}$/);
+  const code = returnUrl.hash.split('/')[1];
+  assert.equal((await browser.api('pages/exchange',{code,verifier:'a'.repeat(43)},headers)).status,401);
+  const exchanged = await browser.api('pages/exchange',{code,verifier},headers);
+  assert.equal(exchanged.status,204);
+  assert.equal((await browser.api('pages/exchange',{code,verifier},headers)).status,401);
+  const accountHeaders = {...headers,Authorization:'Bearer '+exchanged.headers.get('X-Fidle-Session')};
+  const pagesAccount = await browser.api('state',undefined,accountHeaders);
+  assert.equal(pagesAccount.body.user.signedIn,true);
+  assert.equal(pagesAccount.body.user.id,pagesGuest.body.user.id);
+  assert.equal((await browser.api('chat?room='+community,undefined,accountHeaders)).status,404);
+  const inviteForPages = (await owner.api('invite',{id:community})).body.inviteToken;
+  assert.ok(inviteForPages);
+  assert.equal((await browser.api('accept-invite',{token:inviteForPages},accountHeaders)).status,200);
+  assert.equal((await browser.api('chat?room='+community,undefined,accountHeaders)).status,200);
+  db.prepare("UPDATE fidle_auth_limits SET attempts=30 WHERE bucket LIKE 'create:%'").run();
+  const limited = await owner.api('post',{type:'Thought',text:'Another draft'});
+  assert.equal(limited.status,429);
+  assert.ok(limited.headers.get('retry-after'));
   const page = await (await fetch(origin)).text();
-  assert.match(page,/<script defer src="\/app.js">/);
+  assert.match(page,/<script defer src="\.\/app.js">/);
 });

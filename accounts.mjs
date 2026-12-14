@@ -70,7 +70,7 @@ export async function limitRequests(db,request,kind,subject) {
     await db.batch([
       db.prepare('DELETE FROM fidle_auth_limits WHERE bucket IN (SELECT bucket FROM fidle_auth_limits WHERE expires_at < ? LIMIT 100)').bind(now),
       db.prepare(`DELETE FROM fidle_records WHERE rowid IN (
-        SELECT rowid FROM fidle_records WHERE kind IN ('invite','session') AND json_extract(value,'$.expires') <= ? LIMIT 100
+        SELECT rowid FROM fidle_records WHERE kind IN ('invite','session','pages-start','pages-finish') AND json_extract(value,'$.expires') <= ? LIMIT 100
       )`).bind(now)
     ]);
   }
