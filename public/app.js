@@ -27,6 +27,7 @@ const discover = document.querySelector('#discover');
 const dialog = document.querySelector('#dialog');
 const search = document.querySelector('#search');
 const profileButton = document.querySelector('#profile-button');
+const signInLink = document.querySelector('#sign-in-link');
 const dailyPrompt = 'Write about a place you’ve never been, but somehow miss.';
 const types = {Poetry:'pink', Thought:'violet', Fiction:'peach', Prompt:'green'};
 const number = new Intl.NumberFormat();
@@ -349,12 +350,39 @@ function writerPage(writer) {
     + avatar(writer,'profile-avatar') + '<div class="profile-name"><h1>' + escape(writer.name) + '</h1><p>@' + escape(writer.handle)
     + '</p></div>' + controls + '</div><dl class="profile-stats">' + stats.map(([value,label]) => '<div><dt>' + label + '</dt><dd>'
       + number.format(value) + '</dd></div>').join('') + '</dl>'
-    + (writer.bio ? '<p class="profile-bio">' + escape(writer.bio) + '</p>' : '') + profileMemberships(writer,own) + '</div></section>'
+    + (writer.bio ? '<p class="profile-bio">' + escape(writer.bio) + '</p>' : '') + profileMemberships(writer,own)
+    + (own ? '<div class="profile-account">' + (state.user.signedIn
+      ? action('Sign out','signout',{className:'button outline'})
+      : '<a href="#signup" class="button subtle">Create an account</a>') + '</div>' : '') + '</div></section>'
     + featured + '<section aria-labelledby="profile-writing"><div class="profile-gallery-heading"><h2 id="profile-writing">Writing</h2>'
     + (own ? action('Write a post','compose',{className:'button subtle',glyph:'plus'}) : '') + '</div>'
     + (filters.length > 1 ? '<div class="tabs profile-filters" role="group" aria-label="Filter writing">'
       + filters.map(type => action(type,'profile-filter',{id:type,pressed:selected === type,className:'tab'})).join('') + '</div>' : '')
     + (gallery ? '<div class="profile-gallery">' + gallery + '</div>' : empty('No posts yet',own ? 'Your published writing will appear here.' : 'Check back for new writing.')) + '</section>';
+}
+
+function authPage(signup) {
+  if (state.user.signedIn) return '<section class="panel auth-card"><h1 class="section-title">You’re signed in</h1><a class="button primary" href="#profile">Go to your profile</a></section>';
+  const heading = signup ? 'Create your Fidle account' : 'Sign in to Fidle';
+  const fields = (signup ? '<label>Display name<input name="name" required maxlength="40" autocomplete="name"></label>' : '')
+    + '<label>Username<input name="username" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_]+" autocomplete="username" autocapitalize="none" spellcheck="false"></label>'
+    + '<label>Password<input name="password" type="password" required maxlength="128" '
+    + (signup ? 'autocomplete="new-password" minlength="12"' : 'autocomplete="current-password"') + '></label>' + (signup ? '<p class="auth-help">Use at least 12 characters.</p>' : '');
+  const enabled = state.authProviders ?? {};
+  const social = [['google','Google','G'],['facebook','Facebook','f']].map(([key,label,mark]) => {
+    const content = '<span class="provider-mark ' + key + '" aria-hidden="true">' + mark + '</span>Continue with ' + label;
+    return enabled[key] ? '<a class="button outline" href="/auth/' + key + '/start">' + content + '</a>'
+      : '<button class="button outline" type="button" disabled>' + content + '</button>';
+  }).join('');
+  const providerErrors = {unavailable:'That sign-in option is awaiting setup.',expired:'The sign-in request expired. Start again.',cancelled:'Sign-in was cancelled.',failed:'Couldn’t sign in. Try again.'};
+  const errorKey = new URLSearchParams(location.search).get('auth');
+  const message = Object.hasOwn(providerErrors,errorKey) ? '<p class="form-error" role="alert">' + providerErrors[errorKey] + '</p>' : '';
+  return '<section class="panel auth-card"><h1 class="section-title">' + heading + '</h1>'
+    + (signup ? '<p class="auth-intro">Keep your writing spaces, profile, and posts with you when you sign in elsewhere.</p>' : '')
+    + message + form(signup ? 'auth/signup' : 'auth/signin',fields,signup ? 'Create account' : 'Sign in')
+    + '<div class="auth-divider"><span>Or continue with</span></div><div class="auth-providers">' + social + '</div>'
+    + (!enabled.google || !enabled.facebook ? '<p class="auth-help">Unavailable sign-in options are awaiting setup.</p>' : '')
+    + '<p class="auth-switch">' + (signup ? 'Already have an account? <a href="#signin">Sign in</a>' : 'New to Fidle? <a href="#signup">Create an account</a>') + '</p></section>';
 }
 
 function searchPage() {
@@ -381,9 +409,10 @@ function render() {
   if (page !== 'search') search.value = '';
   renderNav(route);
   document.querySelector('.layout').classList.toggle('community-layout',communityLayout);
-  discover.hidden = communityLayout || ['spaces','community','profile','writer'].includes(page);
+  discover.hidden = communityLayout || ['spaces','community','profile','writer','signin','signup'].includes(page);
   if (!discover.hidden) renderDiscover();
   profileButton.innerHTML = avatar(state.user);
+  signInLink.hidden = Boolean(state.user.signedIn) || page === 'signin' || page === 'signup';
   if (page === 'profile' || (page === 'writer' && id === state.user.id)) profileButton.setAttribute('aria-current','page');
   else profileButton.removeAttribute('aria-current');
   if (communityLayout) {
@@ -406,6 +435,7 @@ function render() {
   }
   else if (space) main.innerHTML = spacePage(space);
   else if (page === 'profile') main.innerHTML = writerPage(state.user);
+  else if (page === 'signup' || page === 'signin') main.innerHTML = authPage(page === 'signup');
   else if (page === 'writer' && Object.hasOwn(state.writers,id)) main.innerHTML = writerPage(state.writers[id]);
   else if (page === 'post' && state.posts.some(post => post.id === id)) main.innerHTML = renderPost(state.posts.find(post => post.id === id));
   else main.innerHTML = empty('Page not found','You can find more writing on the home feed.');
@@ -596,6 +626,11 @@ document.addEventListener('click',async event => {
     }
     else if (name === 'close') dialog.close();
     else if (name === 'profile') editProfile();
+    else if (name === 'signout') {
+      await mutate('auth/signout',{});
+      location.hash = 'signin';
+      notice('Signed out.');
+    }
     else if (name === 'profile-filter') {
       profileFilter = id;
       render();
@@ -666,6 +701,13 @@ document.addEventListener('submit',async event => {
       notice('Your space is ready.');
     }
     if (name === 'profile') notice('Profile saved.');
+    if (name === 'auth/signup' || name === 'auth/signin') {
+      history.replaceState(null,'',location.pathname + '#profile');
+      render();
+      main.focus({preventScroll:true});
+      window.scrollTo(0,0);
+      notice(name === 'auth/signup' ? 'Account created.' : 'Signed in.');
+    }
   } catch (error) {
     target.querySelector('.dialog-footer').previousElementSibling.textContent = error.message || 'Try again.';
   } finally {
@@ -714,7 +756,7 @@ window.addEventListener('hashchange',() => {
   }
 });
 window.addEventListener('focus',() => {
-  if (state && !dialog.open) refresh().catch(() => {});
+  if (state && !dialog.open && !['signin','signup'].includes(locationRoute())) refresh().catch(() => {});
   pollChat();
 });
 document.addEventListener('visibilitychange',pollChat);

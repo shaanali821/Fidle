@@ -1,0 +1,121 @@
+import {encode,limitAuth,randomKey} from './accounts.mjs';
+import {fail} from './fidle.mjs';
+
+const google = {
+  authorize:'https://accounts.google.com/o/oauth2/v2/auth',
+  token:'https://oauth2.googleapis.com/token',
+  profile:'https://openidconnect.googleapis.com/v1/userinfo',
+  subject:'sub',
+  scope:'openid profile',
+  pkce:true
+};
+const facebook = {
+  authorize:'https://www.facebook.com/v24.0/dialog/oauth',
+  token:'https://graph.facebook.com/v24.0/oauth/access_token',
+  profile:'https://graph.facebook.com/v24.0/me?fields=id,name',
+  subject:'id',
+  scope:'public_profile'
+};
+
+function providerConfig(provider,env) {
+  const providerKeys = {
+    google:[google,env.GOOGLE_CLIENT_ID,env.GOOGLE_CLIENT_SECRET],
+    facebook:[facebook,env.FACEBOOK_APP_ID,env.FACEBOOK_APP_SECRET]
+  };
+  if (!Object.hasOwn(providerKeys,provider)) return null;
+  const [settings,id,secret] = providerKeys[provider];
+  return id && secret ? {...settings,id,secret} : null;
+}
+
+export function providers(env) {
+  return {google:Boolean(providerConfig('google',env)),facebook:Boolean(providerConfig('facebook',env))};
+}
+
+function callback(url,provider) {
+  return new URL('/auth/' + provider + '/return',url.origin).href;
+}
+
+function attemptCookie(value,maxAge) {
+  return '__Host-fidle-oauth=' + value + '; Path=/; Max-Age=' + maxAge + '; HttpOnly; Secure; SameSite=Lax';
+}
+
+function redirect(destination,cookies = []) {
+  const headers = new Headers({Location:destination,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
+  for (const cookie of cookies) headers.append('Set-Cookie',cookie);
+  return new Response(null,{status:303,headers});
+}
+
+function getAttempt(request,url) {
+  const name = url.hostname === 'localhost' ? '(?:__Host-)?fidle-oauth' : '__Host-fidle-oauth';
+  const encoded = (request.headers.get('cookie') ?? '').match(new RegExp('(?:^|;\\s*)' + name + '=([^;]+)'))?.[1];
+  try {
+    return encoded ? JSON.parse(decodeURIComponent(encoded)) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function start(url,provider,config) {
+  const state = randomKey();
+  const verifier = randomKey();
+  const destination = new URL(config.authorize);
+  destination.search = new URLSearchParams({
+    client_id:config.id,redirect_uri:callback(url,provider),response_type:'code',scope:config.scope,state
+  });
+  if (config.pkce) {
+    const challenge = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier));
+    destination.searchParams.set('code_challenge',encode(new Uint8Array(challenge)));
+    destination.searchParams.set('code_challenge_method','S256');
+  }
+  const cookie = encodeURIComponent(JSON.stringify({state,verifier,provider,expires:Date.now()+600000}));
+  return redirect(destination.href,[attemptCookie(cookie,600)]);
+}
+
+async function providerIdentity(provider,config,url,attempt) {
+  const token = await fetch(config.token,{
+    method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({
+      client_id:config.id,client_secret:config.secret,redirect_uri:callback(url,provider),grant_type:'authorization_code',
+      code:url.searchParams.get('code'),...(config.pkce ? {code_verifier:attempt.verifier} : {})
+    })
+  });
+  if (!token.ok) fail(401,'Sign-in was declined.');
+  const {access_token:accessToken} = await token.json();
+  if (typeof accessToken !== 'string' || !accessToken) fail(401,'Sign-in was declined.');
+  const profileUrl = new URL(config.profile);
+  if (provider === 'facebook') {
+    const encoder = new TextEncoder();
+    const key = await crypto.subtle.importKey('raw',encoder.encode(config.secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+    const proof = await crypto.subtle.sign('HMAC',key,encoder.encode(accessToken));
+    profileUrl.searchParams.set('appsecret_proof',Array.from(new Uint8Array(proof),byte => byte.toString(16).padStart(2,'0')).join(''));
+  }
+  const response = await fetch(profileUrl,{headers:{Authorization:'Bearer ' + accessToken}});
+  if (!response.ok) fail(401,'Sign-in was declined.');
+  const profile = await response.json();
+  if (typeof profile[config.subject] !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(profile[config.subject])) fail(401,'Sign-in was declined.');
+  return {id:provider + ':' + profile[config.subject],name:String(profile.name ?? '').trim().slice(0,40)};
+}
+
+export async function handleOAuth(request,url,env,complete) {
+  const [, , provider, step, extra] = url.pathname.split('/');
+  if (request.method !== 'GET' || extra || !['start','return'].includes(step) || !['google','facebook'].includes(provider)) fail(404,'Page not found.');
+  const config = providerConfig(provider,env);
+  if (!config) return redirect('/?auth=unavailable#signin');
+  if (step === 'start') {
+    await limitAuth(env.DB,request,'oauth');
+    return start(url,provider,config);
+  }
+  const attempt = getAttempt(request,url);
+  const clear = attemptCookie('',0);
+  if (!attempt || attempt.provider !== provider || attempt.expires < Date.now() || attempt.state !== url.searchParams.get('state')) {
+    return redirect('/?auth=expired#signin',[clear]);
+  }
+  if (!url.searchParams.get('code')) return redirect('/?auth=cancelled#signin',[clear]);
+  try {
+    const identity = await providerIdentity(provider,config,url,attempt);
+    const cookies = await complete(identity);
+    return redirect('/#profile',[clear,...cookies]);
+  } catch {
+    return redirect('/?auth=failed#signin',[clear]);
+  }
+}

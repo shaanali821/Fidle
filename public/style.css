@@ -379,3 +379,24 @@ dialog{border:1px solid var(--line);border-radius:18px;width:min(540px,calc(100%
   margin: 4px;
   color: var(--purple);
 }
+
+#sign-in-link[hidden]{display:none}
+.auth-card{max-width:460px;margin:20px auto;padding:clamp(18px,4vw,30px)}
+.auth-intro{color:var(--muted);margin-bottom:18px}
+.auth-card .dialog-footer .button{width:100%}
+.auth-help{color:var(--muted);font-size:12px}
+.auth-divider{display:flex;align-items:center;gap:10px;margin:15px 0 10px;color:var(--muted);font-size:12px}
+.auth-divider::before,.auth-divider::after{content:'';flex:1;border-top:1px solid var(--line)}
+.auth-providers{display:grid;gap:8px;margin-bottom:7px}
+.auth-providers .button:disabled{cursor:default}
+.provider-mark{display:inline-grid;place-items:center;width:18px;height:18px;font-weight:700}
+.provider-mark.google{color:#295eaf}
+.provider-mark.facebook{color:#1460c8}
+.auth-switch{margin-top:16px;font-size:13px}
+.auth-switch a{color:var(--purple-dark);font-weight:700}
+.profile-account{margin-top:14px}
+@media(max-width:410px){
+  #sign-in-link{padding:6px 8px;font-size:12px}
+  .top-actions:has(#sign-in-link:not([hidden])) .write-top{min-width:32px}
+  .top-actions:has(#sign-in-link:not([hidden])) .write-top span:last-child{display:none}
+}

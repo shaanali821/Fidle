@@ -12,6 +12,8 @@ sqlite.exec('PRAGMA journal_mode = WAL');
 const initialized = sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fidle_revision'").get();
 if (!initialized) sqlite.exec(await readFile(new URL('./drizzle/0000_fidle.sql',import.meta.url),'utf8'));
 
+sqlite.exec(await readFile(new URL('./drizzle/0001_auth_limits.sql',import.meta.url),'utf8'));
+
 class Statement {
   constructor(sql,parameters = []) {
     this.sql = sql;
@@ -24,6 +26,10 @@ class Statement {
 
   first() {
     return sqlite.prepare(this.sql).get(...this.parameters) ?? null;
+  }
+
+  run() {
+    return this.execute();
   }
 
   execute() {
@@ -58,9 +64,11 @@ createServer(async (incoming,outgoing) => {
       options.duplex = 'half';
     }
     const request = new Request(new URL(incoming.url,'http://localhost:' + port),options);
-    const response = await worker.fetch(request,{DB});
+    const response = await worker.fetch(request,{...process.env,DB});
     const headers = Object.fromEntries(response.headers);
-    if (headers['set-cookie']) headers['set-cookie'] = headers['set-cookie'].replace('; Secure','');
+    const cookies = response.headers.getSetCookie();
+    if (cookies.length) headers['set-cookie'] = cookies.map(cookie => cookie.replace('; Secure','').replace(/^__Host-/,''));
+
     outgoing.writeHead(response.status,headers);
     if (response.body) Readable.fromWeb(response.body).pipe(outgoing);
     else outgoing.end();

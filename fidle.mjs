@@ -196,13 +196,24 @@ export function createService(state) {
 
 
   function authenticate(token) {
-    if (token && Object.hasOwn(state.sessions,token)) return {user:state.users[state.sessions[token]]};
+    const record = token ? state.sessions[token] : null;
+    if (typeof record === 'string' && state.users[record]) return {user:state.users[record],signedIn:false};
+    if (record?.expires > Date.now() && state.users[record.userId]) return {user:state.users[record.userId],signedIn:true};
+    if (record) delete state.sessions[token];
     const id = crypto.randomUUID();
     const session = crypto.randomUUID();
     const user = {id,name:'Guest Writer',handle:'writer-' + id.slice(0,8),avatar:'guest',joined:[],saved:[],following:[]};
     state.users[id] = user;
     state.sessions[session] = id;
-    return {user,session};
+    return {user,session,signedIn:false};
+  }
+
+  function rotateSession(auth,token,userId) {
+    if (token) delete state.sessions[token];
+    if (auth.session) delete state.sessions[auth.session];
+    const session = crypto.randomUUID();
+    state.sessions[session] = {userId,expires:Date.now()+30*24*60*60*1000};
+    return session;
   }
 
   function dispatch(user, method, url, data) {
@@ -232,5 +243,5 @@ export function createService(state) {
     return {changed:true,body:snapshot(user)};
   }
 
-  return {authenticate,dispatch};
+  return {authenticate,dispatch,rotateSession,snapshot};
 }
