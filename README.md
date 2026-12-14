@@ -2,6 +2,8 @@
 
 Fidle is a writing community for poems, short fiction, thoughts, and prompts. The app includes profiles, public writing spaces, invite-only groups, chat, and a personalized feed.
 
+[Open the live Fidle website](https://fidle-writing.shaanali8213.chatgpt.site)
+
 ## Run locally
 
 Use Node.js 22 or newer.
