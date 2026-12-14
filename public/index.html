@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f7fc">
+  <meta name="description" content="Fidle is a cozy corner of the internet for poems, little stories, and whatever’s on your mind.">
+  <title>Fidle — A little space for big feelings</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+  <script defer src="/reading.js"></script>
+</head>
+<body>
+  <a href="#main" class="skip">Skip to content</a>
+  <header class="topbar">
+    <div class="top-inner">
+      <a href="#home" class="brand" aria-label="Fidle home"><span data-icon="feather" class="brand-icon"></span>fidle<span class="brand-dot">.</span></a>
+      <form id="search-form" class="search" role="search">
+        <span data-icon="search"></span>
+        <input id="search" type="search" placeholder="Search writing, people, or spaces" aria-label="Search writing, people, or spaces" autocomplete="off">
+        <kbd title="Press slash to search">/</kbd>
+      </form>
+      <div class="top-actions">
+        <button class="button primary write-top" data-action="compose"><span data-icon="plus"></span><span>Write a post</span></button>
+        <a id="profile-button" class="profile-button" href="#profile" aria-label="Your profile"></a>
+      </div>
+    </div>
+  </header>
+  <div class="layout">
+    <aside class="left" aria-label="Navigation">
+      <nav id="navigation"></nav>
+    </aside>
+    <main id="main" tabindex="-1"><p class="loading">Opening your feed…</p></main>
+    <aside id="discover" class="right" aria-label="Discover"></aside>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <div id="toast" role="status" class="toast" hidden></div>
+  <noscript><p>Enable JavaScript to read and write on Fidle.</p></noscript>
+</body>
+</html>

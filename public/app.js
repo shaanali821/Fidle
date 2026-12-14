@@ -1,0 +1,722 @@
+const paths = {
+  feather:'<path d="M20.2 3.8a5.6 5.6 0 0 1 0 7.9L12 20H4v-8l8.3-8.2a5.6 5.6 0 0 1 7.9 0Z"/><path d="M16 8 2 22m7-7h8"/>',
+  search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  home:'<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2h-3v-7H8v7H5a2 2 0 0 1-2-2z"/>',
+  compass:'<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>',
+  users:'<path d="M16 21v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2m19 0v-2a4 4 0 0 0-3-3.9M16 3.3a4 4 0 0 1 0 7.5"/><circle cx="9.5" cy="7" r="4"/>',
+  bookmark:'<path d="M6 4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17l-6-4-6 4z"/>',
+  moon:'<path d="M20.8 13.3A9 9 0 0 1 10.7 3.2 9 9 0 1 0 20.8 13.3Z"/>',
+  book:'<path d="M12 6c-2-2-5-3-9-2v15c4-1 7 0 9 2 2-2 5-3 9-2V4c-4-1-7 0-9 2Zm0 0v15"/>',
+  sparkles:'<path d="M9.5 2 11 7l5 1.5L11 10l-1.5 5L8 10 3 8.5 8 7Zm9 10 1 3.5 3.5 1-3.5 1-1 3.5-1-3.5-3.5-1 3.5-1ZM5 15v6m-3-3h6"/>',
+  heart:'<path d="M20.8 5.5a5 5 0 0 0-7.1 0L12 7.2l-1.7-1.7a5 5 0 0 0-7.1 7.1L12 21l8.8-8.4a5 5 0 0 0 0-7.1z"/>',
+  comment:'<path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8z"/>',
+  share:'<path d="M12 16V3m-4 4 4-4 4 4M5 13v7a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-7"/>',
+  arrow:'<path d="M4 12h15m-6-6 6 6-6 6"/>',
+  chevron:'<path d="m9 6 6 6-6 6"/>',
+  x:'<path d="m6 6 12 12M18 6 6 18"/>',
+  edit:'<path d="m15 5 4 4M4 20l4.5-1L20 7.5a2.8 2.8 0 0 0-4-4L4.5 15Z"/>',
+  idea:'<path d="M9 18h6m-5 4h4m-2-20a6 6 0 0 0-3.7 10.7c.7.6.7 1.3.7 2.3h6c0-1 0-1.7.7-2.3A6 6 0 0 0 12 2Z"/>',
+  globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18Z"/>',
+  send:'<path d="m22 2-7 20-4-9-9-4Zm0 0L11 13"/>'
+};
+
+const main = document.querySelector('#main');
+const nav = document.querySelector('#navigation');
+const discover = document.querySelector('#discover');
+const dialog = document.querySelector('#dialog');
+const search = document.querySelector('#search');
+const profileButton = document.querySelector('#profile-button');
+const dailyPrompt = 'Write about a place you’ve never been, but somehow miss.';
+const types = {Poetry:'pink', Thought:'violet', Fiction:'peach', Prompt:'green'};
+const number = new Intl.NumberFormat();
+let state;
+let tab = 'For you';
+let sort = 'Latest';
+let forYouSort = 'Recommended';
+let profileFilter = 'All';
+let toastTimer;
+let mutating = false;
+let revision = 0;
+
+const escape = (value = '') => String(value).replace(/[&<>"']/g, character => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]));
+const icon = (name, className = '') => '<svg class="' + className + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths[name] + '</svg>';
+const locationRoute = () => location.hash.slice(1) || 'home';
+const spaceLink = space => '#space/' + space.id;
+const communityLink = community => '#community/' + community.id;
+const getCommunity = id => state.communities.find(community => community.id === id);
+const writerLink = writer => '#writer/' + writer.id;
+const getSpace = id => state.spaces.find(space => space.id === id);
+const joinedSpaces = () => state.spaces.filter(space => state.user.joined.includes(space.id));
+const spaceIcon = space => '<span class="space-icon ' + space.color + '">' + icon(space.icon) + '</span>';
+
+function avatar(writer, size = '') {
+  const url = writer.photoUrl || (writer.avatar !== 'guest' ? '/assets/' + writer.avatar + '.jpg' : '');
+  if (url) return '<img class="avatar ' + size + '" src="' + escape(url) + '" alt="" width="38" height="38">';
+  const initials = writer.name.split(/\s+/).slice(0,2).map(word => Array.from(word)[0]).join('').toUpperCase();
+  return '<span class="avatar ' + size + '" aria-hidden="true">' + escape(initials) + '</span>';
+}
+
+function relativeTime(time) {
+  const minutes = Math.max(0, Math.floor((Date.now() - time) / 60000));
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return minutes + 'm ago';
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return hours + 'h ago';
+  const days = Math.floor(hours / 24);
+  if (days < 7) return days + 'd ago';
+  return new Date(time).toLocaleDateString(undefined,{month:'short',day:'numeric',year:days > 365 ? 'numeric' : undefined});
+}
+
+function action(label, name, {id = '', pressed, className = '', glyph = ''} = {}) {
+  return '<button type="button" class="' + className + '" data-action="' + name + '" data-id="' + id + '"' + (pressed === undefined ? '' : ' aria-pressed="' + pressed + '"') + '>' + (glyph ? icon(glyph) : '') + escape(label) + '</button>';
+}
+
+function navLink(label, href, glyph, current, isSpace = false) {
+  return '<a class="nav-link' + (isSpace ? ' nav-space' : '') + '" href="' + href + '"' + (current === href.slice(1) ? ' aria-current="page"' : '') + '>' + glyph + '<span>' + escape(label) + '</span></a>';
+}
+
+function renderNav(route) {
+  const destinations = [['Home','home','home'],['Community','community','comment'],['Explore','explore','compass'],['My Spaces','spaces','users'],['Saved','saved','bookmark']];
+  let active = route.split('/')[0];
+  if (active === 'invite') active = 'community';
+  if (active === 'space') active = state.user.joined.includes(route.split('/')[1]) ? 'spaces' : 'explore';
+  nav.innerHTML = destinations.map(([label,id,glyph]) => navLink(label,'#'+id,icon(glyph),active)).join('');
+}
+
+function latestInSpace(space) {
+  return state.posts.find(post => !post.communityId && post.spaceIds.includes(space.id));
+}
+
+function joinedSpaceRow(space) {
+  const latest = latestInSpace(space);
+  const detail = latest ? 'Latest · ' + (latest.title || latest.text.split('\n')[0]) : 'No posts yet';
+  return '<a class="space-item" href="' + spaceLink(space) + '">' + spaceIcon(space)
+    + '<span class="row-info"><span class="row-name">' + escape(space.name) + '</span><span class="row-detail">' + escape(detail) + '</span></span>'
+    + icon('chevron','row-arrow') + '</a>';
+}
+
+function follow(writer) {
+  const following = state.user.following.includes(writer.id);
+  return writer.id === state.user.id ? '' : action(following ? 'Following' : 'Follow','follow',{id:writer.id,pressed:following,className:'button outline'});
+}
+
+function writerRow(writer) {
+  return '<div class="writer-item"><button type="button" data-action="writer" data-id="' + writer.id + '">' + avatar(writer,'small')
+    + '<span class="row-info"><span class="row-name">' + escape(writer.name) + '</span><span class="row-detail">@' + escape(writer.handle) + '</span></span></button>'
+    + follow(writer) + '</div>';
+}
+
+function renderDiscover() {
+  const spaces = joinedSpaces();
+  discover.innerHTML = '<section class="panel" aria-labelledby="joined-title"><div class="panel-head"><h2 id="joined-title">My Spaces</h2>'
+    + '<a class="panel-link" href="#spaces">View all</a></div>'
+    + (spaces.length ? spaces.map(joinedSpaceRow).join('') : '<p class="joined-empty">Join a public writing space to follow its latest posts. <a class="panel-link" href="#explore">Explore spaces</a></p>') + '</section>';
+}
+
+function postAction(post, name, glyph, label, content = '', pressed) {
+  return '<button type="button" data-action="' + name + '" data-id="' + post.id + '" aria-label="' + label + '"'
+    + (name === 'save' ? ' class="bookmark"' : '') + (pressed === undefined ? '' : ' aria-pressed="' + pressed + '"') + '>'
+    + icon(glyph) + content + '</button>';
+}
+
+function renderPost(post) {
+  const writer = state.writers[post.userId];
+  const spaces = post.spaceIds.map(getSpace).filter(Boolean);
+  const locations = post.communityId
+    ? '<a class="text-link" href="' + communityLink(getCommunity(post.communityId)) + '">' + escape(getCommunity(post.communityId).name) + '</a><span aria-hidden="true">·</span>'
+    : spaces.map(space => '<a class="text-link" href="' + spaceLink(space) + '">' + escape(space.name) + '</a><span aria-hidden="true">·</span>').join('');
+  const saved = state.user.saved.includes(post.id);
+  return '<article class="post" id="post-' + post.id + '"><header class="post-head">' + avatar(writer)
+    + '<div class="author-text"><a class="author-name" href="' + writerLink(writer) + '">' + escape(writer.name) + '</a><div class="post-meta">' + locations
+    + '<time datetime="' + new Date(post.time).toISOString() + '">' + relativeTime(post.time) + '</time></div></div><span class="tag ' + types[post.type] + '">' + post.type + '</span></header>'
+    + '<div class="post-content"' + (!post.communityId && post.userId !== state.user.id ? ' data-reading-post="' + post.id + '"' : '') + '>'
+    + (post.title ? '<h2 class="post-title">' + escape(post.title) + '</h2>' : '') + '<p class="post-copy ' + post.type.toLowerCase() + '">' + escape(post.text) + '</p></div>'
+    + '<footer class="post-actions">' + postAction(post,'like','heart','Like this post',number.format(post.likeCount),post.liked)
+    + postAction(post,'replies','comment','Read or write replies',String(post.replies.length))
+    + postAction(post,'suggestions','idea','Suggestions','<span>Suggestion' + (post.suggestions.length ? ' · ' + number.format(post.suggestions.length) : '') + '</span>')
+    + postAction(post,'share','share','Copy post link')
+    + (post.communityId && post.userId === state.user.id ? postAction(post,'public-copy','edit','Prepare public version','Public version') : '')
+    + (post.communityId ? '' : postAction(post,'save','bookmark','Save this post','',saved)) + '</footer></article>';
+}
+
+function postList(posts, fallback = 'New writing will appear here.', heading = 'It’s quiet here', order = sort) {
+  const sorted = order === 'Recommended' ? posts : [...posts].sort((a,b) => order === 'Most liked' ? b.likeCount-a.likeCount || b.time-a.time : b.time-a.time);
+  return sorted.length ? sorted.map(renderPost).join('') : empty(heading,fallback);
+}
+
+function empty(heading, message) {
+  return '<section class="empty"><h2>' + escape(heading) + '</h2><p>' + escape(message) + '</p></section>';
+}
+
+function sortControl(forYou = false) {
+  const options = forYou ? ['Recommended','Latest','Most liked'] : ['Latest','Most liked'];
+  const selected = forYou ? forYouSort : sort;
+  return '<select class="sort" id="sort" aria-label="Sort posts">' + options.map(option => '<option' + (selected === option ? ' selected' : '') + '>' + option + '</option>').join('') + '</select>';
+}
+
+function quickCompose(spaceId = '') {
+  return '<div class="quick-compose">' + avatar(state.user) + '<button type="button" data-action="compose" data-id="' + spaceId + '">What’s on your mind?' + icon('edit') + '</button></div>';
+}
+
+function home() {
+  const forYou = tab === 'For you';
+  let posts = state.posts.filter(post => !post.communityId && (forYou || state.user.following.includes(post.userId)));
+  const order = forYou ? forYouSort : sort;
+  if (order === 'Recommended' && state.recommendedPostIds) {
+    const byId = new Map(posts.map(post => [post.id,post]));
+    posts = state.recommendedPostIds.map(id => byId.get(id)).filter(Boolean);
+  }
+  const message = forYou ? 'New writing will appear here.' : 'Follow a writer to see their posts here.';
+  return '<section class="hero"><div class="hero-art" aria-hidden="true"></div><div class="hero-content"><h1>A little space<br>for <em>big feelings.</em></h1>'
+    + '<p>A cozy corner for poems, little stories, and whatever’s on your mind.</p>'
+    + action('Start writing','compose',{className:'button primary',glyph:'feather'}) + '</div></section>'
+    + '<div class="feed-head"><div class="tabs" role="group" aria-label="Filter feed">'
+    + ['For you','Following'].map(label => action(label,'tab',{id:label,pressed:tab === label,className:'tab'})).join('') + '</div>'
+    + sortControl(forYou) + '</div>' + quickCompose() + postList(posts,message,undefined,order);
+}
+
+function mySpacesPage() {
+  const spaces = joinedSpaces().sort((a,b) => (latestInSpace(b)?.time || 0) - (latestInSpace(a)?.time || 0));
+  return '<h1 class="section-title">My Spaces</h1><p class="section-note">The latest writing in the public spaces you’ve joined.</p>'
+    + (spaces.length ? '<div class="panel library-list">' + spaces.map(joinedSpaceRow).join('') + '</div>'
+      : '<div class="empty"><h2>Your reading list starts here</h2><p>Join a writing space to come back to it here.</p><a class="button subtle" href="#explore">Explore spaces</a></div>');
+}
+
+function explorePage() {
+  const publicPosts = state.posts.filter(post => !post.communityId);
+  const authors = [...new Set(publicPosts.map(post => post.userId))].filter(id => id !== state.user.id);
+  const prompt = '<section class="prompt"><h2 class="prompt-label">' + icon('sparkles') + ' Writing prompt</h2><p>“' + dailyPrompt + '”</p>'
+    + action('Try this prompt','prompt',{className:'panel-link',glyph:'edit'}) + '</section>';
+  const cards = state.spaces.map(space => '<article class="panel space-card">' + spaceIcon(space)
+    + '<h3><a class="text-link" href="' + spaceLink(space) + '">' + escape(space.name) + '</a></h3><p>' + escape(space.description) + '</p>'
+    + '<a class="button subtle" href="' + spaceLink(space) + '">Visit space ' + icon('arrow') + '</a></article>').join('');
+  return '<h1 class="section-title">Explore</h1>' + prompt + '<div class="feed-head"><h2>Writing spaces</h2>'
+    + action('Create a space','create-space',{className:'button subtle',glyph:'plus'}) + '</div><div class="space-grid">' + cards + '</div>'
+    + '<section class="panel explore-writers"><h2>Discover writers</h2>' + authors.map(id => writerRow(state.writers[id])).join('') + '</section>';
+}
+
+function communityIndex() {
+  const cards = state.communities.map(group => '<a class="panel space-card" href="' + communityLink(group) + '"><span class="space-icon violet">' + icon('users')
+    + '</span><h3>' + escape(group.name) + '</h3><p>' + escape(group.description) + '</p><span class="row-detail">Private · ' + number.format(group.count)
+    + (group.count === 1 ? ' member' : ' members') + '</span></a>').join('');
+  return '<div class="index-head"><h1 class="section-title">Community</h1>' + action('Create community','create-community',{className:'button primary',glyph:'plus'})
+    + '</div><h2 class="directory-heading">My private groups</h2>' + (cards ? '<div class="space-grid">' + cards + '</div>' : empty('Start a private writing group','Invite people to share drafts and chat. You can also join a group through an invitation.'))
+    + '<a class="panel lobby-link" href="#community/global"><span class="space-icon green">' + icon('globe') + '</span><span><strong>Global chat</strong><small>Public lobby · Open to everyone</small></span>' + icon('chevron') + '</a>';
+}
+
+function spacePage(space) {
+  const joined = state.user.joined.includes(space.id);
+  return '<section class="hero hero-simple">' + spaceIcon(space) + '<h1>' + escape(space.name) + '</h1><p>' + escape(space.description)
+    + '</p><p>' + number.format(space.count) + ' members</p>' + action(joined ? 'Joined' : 'Join space','join',{id:space.id,pressed:joined,className:'button primary',glyph:joined ? '' : 'plus'})
+    + ' <a class="button subtle" href="' + spaceLink(space) + '/chat">Space chat</a></section><div class="feed-head"><h2>Writing</h2>' + sortControl() + '</div>'
+    + (joined ? quickCompose(space.id) : '') + postList(state.posts.filter(post => post.spaceIds.includes(space.id)),'Be the first to share some writing.');
+}
+
+function roomChannels(link, chatting, label) {
+  return '<nav class="tabs space-channels" aria-label="' + label + '">'
+    + '<a class="tab" href="' + link + '"' + (chatting ? '' : ' aria-current="page"') + '>Posts</a>'
+    + '<a class="tab" href="' + link + '/chat"' + (chatting ? ' aria-current="page"' : '') + '>Chat</a></nav>';
+}
+
+function communityPage({space,community,chatting}) {
+  const room = community?.id ?? space?.id ?? 'global';
+  const joined = !space || state.user.joined.includes(room);
+  const roomIcon = space ? spaceIcon(space) : '<span class="space-icon violet">' + icon(community ? 'users' : 'globe') + '</span>';
+  const title = community?.name ?? space?.name ?? 'Global chat';
+  const description = community?.description ?? space?.description ?? 'Meet other writers and talk about what you’re reading or making.';
+  const current = locationRoute();
+  const communities = state.communities.map(item => navLink(item.name,communityLink(item),icon('users'),current.replace(/\/chat$/,''))).join('');
+  const communityOptions = state.communities.map(item => '<option value="' + communityLink(item) + '"' + (item.id === room ? ' selected' : '') + '>' + escape(item.name) + '</option>').join('');
+  const membership = community ? '<div class="community-members"><span>Private · ' + number.format(community.count) + (community.count === 1 ? ' member' : ' members') + '</span>'
+    + (community.ownerId === state.user.id ? action('Invite someone','invite',{id:room,className:'button outline',glyph:'plus'}) : '') + '</div>' : '';
+  const channels = community ? roomChannels(communityLink(community),chatting,'Community channels')
+    : space ? roomChannels(spaceLink(space),true,'Space channels') : '';
+  const composer = joined
+    ? '<form class="chat-compose" data-chat-form><input name="text" aria-label="Message" maxlength="1000" required placeholder="Write a message…" autocomplete="off">'
+      + '<button type="submit" class="button primary">' + icon('send') + ' Send</button><p class="form-error" role="alert"></p></form>'
+    : '<div class="chat-gate"><p>Join this space to take part in the conversation.</p>'
+      + action('Join space','join',{id:room,className:'button primary',glyph:'plus'}) + '</div>';
+  const body = chatting
+    ? '<div class="chat-history"><p class="chat-status" role="status">Loading messages…</p><div class="chat-log" role="log" aria-label="Chat messages"></div></div>' + composer
+    : '<div class="community-posts"><div class="community-post-tools">' + action('Write a community post','compose',{className:'button primary',glyph:'feather'}) + sortControl() + '</div>'
+      + postList(state.posts.filter(post => post.communityId === room),'Share the first piece with this community.') + '</div>';
+  const heading = space ? '<a class="panel-link" href="' + spaceLink(space) + '">Back to writing space</a>' : '<a class="panel-link" href="#community">All communities</a>';
+  return '<div class="room-back">' + heading + '</div>'
+    + '<div class="chat-window' + (space ? ' public-space-chat' : '') + '"' + (chatting ? ' data-room="' + room + '" data-joined="' + joined + '" data-cursor="0"' : '') + '>'
+    + (space ? '' : '<nav class="chat-sidebar" aria-label="Community rooms">' + navLink('Public · Global chat','#community/global',icon('globe'),current)
+      + (communities ? '<div class="chat-room-label">Private groups</div>' + communities : '') + '</nav>')
+    + '<section class="chat-main" aria-labelledby="chat-title"><header class="chat-header"><div class="chat-heading">' + roomIcon + '<div><h2 id="chat-title">' + escape(title)
+    + '</h2><p>' + escape(description) + '</p></div></div>' + membership + (space ? '' : '<select class="chat-room-picker" aria-label="Choose chat room"><option value="#community/global">Public · Global chat</option>'
+      + (communityOptions ? '<optgroup label="Private groups">' + communityOptions + '</optgroup>' : '') + '</select>') + channels + '</header>' + body + '</section></div>';
+}
+
+function chatEntry(message) {
+  const time = new Date(message.time);
+  return '<article class="chat-entry">' + avatar(message.writer,'small') + '<div><div class="chat-byline"><a class="author-name" href="' + writerLink(message.writer)
+    + '">' + escape(message.writer.name) + '</a><time datetime="' + time.toISOString() + '" title="' + escape(time.toLocaleString())
+    + '">' + escape(relativeTime(message.time)) + '</time></div><p>' + escape(message.text) + '</p></div></article>';
+}
+
+function applyChat(panel, result, scroll = false) {
+  const history = panel.querySelector('.chat-history');
+  const status = history.querySelector('.chat-status');
+  const atBottom = history.scrollHeight - history.scrollTop - history.clientHeight < 40;
+  const cursor = Number(panel.dataset.cursor);
+  const unread = result.messages.slice(Math.max(0,cursor-result.cursor));
+  if (unread.length) {
+    history.querySelector('.chat-log').insertAdjacentHTML('beforeend',unread.map(chatEntry).join(''));
+    panel.dataset.cursor = String(result.cursor+result.messages.length);
+  }
+  const message = Number(panel.dataset.cursor) ? '' : 'No messages yet. Say hello!';
+  if (status.textContent !== message) status.textContent = message;
+  if (scroll || atBottom) history.scrollTop = history.scrollHeight;
+}
+
+async function pollChat() {
+  const panel = main.querySelector('.chat-window[data-room]');
+  if (!panel || panel.dataset.loading || document.hidden) return;
+  panel.dataset.loading = 'true';
+  try {
+    const query = new URLSearchParams({room:panel.dataset.room,after:panel.dataset.cursor});
+    const response = await fetch('/api/chat?' + query);
+    if (!response.ok) throw new Error();
+    applyChat(panel,await response.json());
+  } catch {
+    panel.querySelector('.chat-status').textContent = 'Couldn’t load messages. Reconnecting…';
+  } finally {
+    delete panel.dataset.loading;
+  }
+}
+
+async function sendChat(form) {
+  const panel = form.closest('.chat-window');
+  const submit = form.querySelector('button');
+  if (submit.disabled) return;
+  const input = form.elements.text;
+  const error = form.querySelector('.form-error');
+  const text = input.value;
+  submit.disabled = true;
+  error.textContent = '';
+  try {
+    const response = await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+      room:panel.dataset.room, cursor:Number(panel.dataset.cursor), text
+    })});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    applyChat(panel,result,true);
+    if (input.value === text) input.value = '';
+    if (document.activeElement === submit || document.activeElement === document.body) input.focus({preventScroll:true});
+  } catch (errorResponse) {
+    error.textContent = errorResponse.message || 'Couldn’t send your message. Try again.';
+  } finally {
+    submit.disabled = false;
+  }
+}
+
+function profileMemberships(writer, own) {
+  const spaces = writer.joinedSpaceIds.map(getSpace).filter(Boolean);
+  const spaceLinks = spaces.map(space => '<li><a href="' + spaceLink(space) + '">' + spaceIcon(space)
+    + '<span>' + escape(space.name) + '</span></a></li>').join('');
+  const groupLinks = own ? state.communities.map(community => '<li><a href="' + communityLink(community)
+    + '">' + icon('users') + '<span>' + escape(community.name) + '</span></a></li>').join('') : '';
+  const writingSpaces = spaceLinks || own ? '<section aria-labelledby="profile-spaces"><h2 id="profile-spaces">Writing spaces</h2>'
+    + (spaceLinks ? '<ul>' + spaceLinks + '</ul>' : '<a class="panel-link" href="#explore">Explore writing spaces</a>') + '</section>' : '';
+  const communities = groupLinks ? '<section aria-labelledby="profile-communities"><h2 id="profile-communities">Your private communities</h2>'
+    + '<ul>' + groupLinks + '</ul></section>' : '';
+  return writingSpaces || communities ? '<div class="profile-memberships">' + writingSpaces + communities + '</div>' : '';
+}
+
+function writerPage(writer) {
+  const own = writer.id === state.user.id;
+  const posts = state.posts.filter(post => post.userId === writer.id && (own || !post.communityId));
+  const filters = ['All',...Object.keys(types).filter(type => posts.some(post => post.type === type))];
+  const selected = filters.includes(profileFilter) ? profileFilter : 'All';
+  const shown = selected === 'All' ? posts : posts.filter(post => post.type === selected);
+  const controls = own ? action('Edit profile','profile',{className:'button outline',glyph:'edit'}) : follow(writer);
+  const stats = [[posts.length,'Posts'],[writer.followers,'Followers'],[writer.followingCount,'Following']];
+  const featured = writer.poem ? '<section class="featured-poem" aria-labelledby="poem-heading"><h2 id="poem-heading">' + icon('feather')
+    + ' Featured poem</h2>' + (writer.poemTitle ? '<h3>' + escape(writer.poemTitle) + '</h3>' : '')
+    + '<p>' + escape(writer.poem) + '</p></section>' : '';
+  const gallery = shown.map(post => {
+    const lock = post.communityId ? '<span>Private group</span>' : '';
+    return '<a class="profile-piece ' + types[post.type] + '" href="#post/' + post.id + '"><div class="piece-meta"><span>'
+      + escape(post.type) + '</span>' + lock + '</div>'
+      + (post.title ? '<h3>' + escape(post.title) + '</h3>' : '') + '<p>' + escape(post.text) + '</p>'
+      + '<time datetime="' + new Date(post.time).toISOString() + '">' + escape(relativeTime(post.time)) + '</time></a>';
+  }).join('');
+  return '<section class="panel profile-card"><div class="profile-banner"></div><div class="profile-details"><div class="profile-identity">'
+    + avatar(writer,'profile-avatar') + '<div class="profile-name"><h1>' + escape(writer.name) + '</h1><p>@' + escape(writer.handle)
+    + '</p></div>' + controls + '</div><dl class="profile-stats">' + stats.map(([value,label]) => '<div><dt>' + label + '</dt><dd>'
+      + number.format(value) + '</dd></div>').join('') + '</dl>'
+    + (writer.bio ? '<p class="profile-bio">' + escape(writer.bio) + '</p>' : '') + profileMemberships(writer,own) + '</div></section>'
+    + featured + '<section aria-labelledby="profile-writing"><div class="profile-gallery-heading"><h2 id="profile-writing">Writing</h2>'
+    + (own ? action('Write a post','compose',{className:'button subtle',glyph:'plus'}) : '') + '</div>'
+    + (filters.length > 1 ? '<div class="tabs profile-filters" role="group" aria-label="Filter writing">'
+      + filters.map(type => action(type,'profile-filter',{id:type,pressed:selected === type,className:'tab'})).join('') + '</div>' : '')
+    + (gallery ? '<div class="profile-gallery">' + gallery + '</div>' : empty('No posts yet',own ? 'Your published writing will appear here.' : 'Check back for new writing.')) + '</section>';
+}
+
+function searchPage() {
+  const query = search.value.trim().toLowerCase();
+  if (!query) return '<h1 class="section-title">Search</h1>' + empty('Find something to read','Search by a title, a writer, or a space.');
+  const match = (...values) => values.some(value => value.toLowerCase().includes(query));
+  const spaces = state.spaces.filter(space => match(space.name,space.description));
+  const writers = Object.values(state.writers).filter(writer => match(writer.name,writer.handle));
+  const posts = state.posts.filter(post => !post.communityId && match(post.title,post.text,post.type,state.writers[post.userId].name,...post.spaceIds.map(getSpace).filter(Boolean).map(space => space.name)));
+  return '<h1 class="section-title">Search results</h1>'
+    + (spaces.length ? '<section class="panel search-section"><h2>Spaces</h2>' + spaces.map(joinedSpaceRow).join('') + '</section>' : '')
+    + (writers.length ? '<section class="panel search-section"><h2>Writers</h2>' + writers.map(writerRow).join('') + '</section>' : '')
+    + (posts.length ? postList(posts) : spaces.length || writers.length ? '' : empty('No matches','Try another word or name.'));
+}
+
+function render() {
+  if (!state) return;
+  const route = locationRoute();
+  const [page,id,channel] = route.split('/');
+  const space = page === 'space' ? getSpace(id) : undefined;
+  const community = page === 'community' && id ? getCommunity(id) : undefined;
+  const chatting = (page === 'community' && id === 'global') || Boolean((space || community) && channel === 'chat');
+  const communityLayout = chatting || Boolean(community);
+  if (page !== 'search') search.value = '';
+  renderNav(route);
+  document.querySelector('.layout').classList.toggle('community-layout',communityLayout);
+  discover.hidden = communityLayout || ['spaces','community','profile','writer'].includes(page);
+  if (!discover.hidden) renderDiscover();
+  profileButton.innerHTML = avatar(state.user);
+  if (page === 'profile' || (page === 'writer' && id === state.user.id)) profileButton.setAttribute('aria-current','page');
+  else profileButton.removeAttribute('aria-current');
+  if (communityLayout) {
+    const panel = main.querySelector('.chat-window[data-room]');
+    if (!chatting || panel?.dataset.room !== (community?.id ?? space?.id ?? 'global') || panel.dataset.joined !== String(!space || state.user.joined.includes(space.id))) {
+      main.innerHTML = communityPage({space,community,chatting});
+      pollChat();
+    }
+    return;
+  }
+  if (page === 'home') main.innerHTML = home();
+  else if (page === 'explore') main.innerHTML = explorePage();
+  else if (page === 'spaces') main.innerHTML = mySpacesPage();
+  else if (page === 'community' && !id) main.innerHTML = communityIndex();
+  else if (page === 'saved') main.innerHTML = '<h1 class="section-title">Saved writing</h1>' + postList(state.posts.filter(post => state.user.saved.includes(post.id)),'Bookmark a post you’d like to read again.','Nothing saved yet');
+  else if (page === 'search') main.innerHTML = searchPage();
+  else if (page === 'invite' && /^[0-9a-f-]{36}$/.test(id)) {
+    main.innerHTML = '<section class="panel invite-page"><h1 class="section-title">Join a private community</h1><p class="section-note">Accept this invitation to see the community’s posts and chat.</p>'
+      + form('accept-invite','<input type="hidden" name="token" value="' + id + '">','Accept invitation') + '</section>';
+  }
+  else if (space) main.innerHTML = spacePage(space);
+  else if (page === 'profile') main.innerHTML = writerPage(state.user);
+  else if (page === 'writer' && Object.hasOwn(state.writers,id)) main.innerHTML = writerPage(state.writers[id]);
+  else if (page === 'post' && state.posts.some(post => post.id === id)) main.innerHTML = renderPost(state.posts.find(post => post.id === id));
+  else main.innerHTML = empty('Page not found','You can find more writing on the home feed.');
+}
+
+function openDialog(title, content, description = '') {
+  dialog.innerHTML = '<div class="dialog-head"><div><h2 id="dialog-title">' + escape(title) + '</h2>' + (description ? '<p>' + escape(description) + '</p>' : '')
+    + '</div><button type="button" class="icon-button" data-action="close" aria-label="Close dialog">' + icon('x') + '</button></div>' + content;
+  if (!dialog.open) dialog.showModal();
+  dialog.querySelector('input,textarea')?.focus();
+}
+
+function form(name, fields, button) {
+  return '<form class="dialog-form" data-form="' + name + '">' + fields + '<p class="form-error" role="alert"></p><div class="dialog-footer"><button type="submit" class="button primary">' + button + '</button></div></form>';
+}
+
+function editProfile() {
+  const writer = state.user;
+  const photoFields = '<div class="profile-photo-editor"><div class="profile-photo-preview">' + avatar(writer,'edit-avatar')
+    + '</div><div><label>Profile picture<input type="file" accept="image/jpeg,image/png,image/webp"></label>'
+    + '<button type="button" class="panel-link remove-photo"' + (writer.photoUrl ? '' : ' hidden')
+    + '>Remove picture</button><span class="profile-photo-help">JPEG, PNG or WebP · Up to 10 MB</span></div></div>'
+    + '<input type="hidden" name="photo" disabled><p class="form-error photo-error" role="alert"></p>';
+  openDialog('Edit profile',form('profile','<label>Display name<input name="name" required maxlength="40" value="'
+    + escape(writer.name) + '"></label>' + photoFields + '<label>Bio<textarea name="bio" maxlength="240" rows="3" placeholder="Tell readers a little about yourself">'
+    + escape(writer.bio) + '</textarea></label><label>Featured poem title (optional)<input name="poemTitle" maxlength="72" value="'
+    + escape(writer.poemTitle) + '"></label><label>Featured short poem<textarea name="poem" maxlength="600" rows="5" placeholder="Share a short poem on your profile">'
+    + escape(writer.poem) + '</textarea></label>','Save profile'));
+
+  const editor = dialog.querySelector('form');
+  const fileInput = editor.querySelector('input[type=file]');
+  const photo = editor.elements.photo;
+  const preview = editor.querySelector('.profile-photo-preview');
+  const remove = editor.querySelector('.remove-photo');
+  const error = editor.querySelector('.photo-error');
+  const submit = editor.querySelector('[type=submit]');
+  function updatePhoto(url) {
+    photo.disabled = false;
+    photo.value = url;
+    preview.innerHTML = avatar({...writer,photoUrl:url},'edit-avatar');
+    remove.hidden = !url;
+  }
+  remove.addEventListener('click',() => {
+    fileInput.value = '';
+    error.textContent = '';
+    updatePhoto('');
+    fileInput.focus();
+  });
+  fileInput.addEventListener('change',async () => {
+    const file = fileInput.files[0];
+    if (!file) return;
+    error.textContent = '';
+    fileInput.disabled = remove.disabled = submit.disabled = true;
+    try {
+      if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 10*1024*1024) {
+        throw new Error('Choose a JPEG, PNG or WebP image up to 10 MB.');
+      }
+      const image = await createImageBitmap(file);
+      try {
+        const side = Math.min(image.width,image.height);
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 384;
+        const context = canvas.getContext('2d');
+        context.fillStyle = '#ffffff';
+        context.fillRect(0,0,384,384);
+        context.drawImage(image,(image.width-side)/2,(image.height-side)/2,side,side,0,0,384,384);
+        updatePhoto(canvas.toDataURL('image/jpeg',0.85));
+      } finally {
+        image.close();
+      }
+    } catch (problem) {
+      fileInput.value = '';
+      error.textContent = problem instanceof DOMException ? 'This image could not be opened.' : problem.message;
+    } finally {
+      fileInput.disabled = remove.disabled = submit.disabled = false;
+    }
+  });
+}
+
+function compose(spaceId, prompt = false, community, draft) {
+  const spaces = joinedSpaces();
+  const spaceOptions = spaces.map(space => '<label><input type="checkbox" name="spaceIds" value="' + space.id + '"'
+    + (!prompt && space.id === spaceId ? ' checked' : '') + '>' + spaceIcon(space) + '<span>' + escape(space.name) + '</span></label>').join('');
+  const shareTo = community ? '<input type="hidden" name="communityId" value="' + community.id + '">' : '<fieldset class="space-options"><legend>Also share to writing spaces (optional)</legend>'
+    + (spaces.length ? '<div class="space-options-list">' + spaceOptions + '</div>' : '<p>Join a writing space to share posts there.</p>') + '</fieldset>';
+  const defaultType = {poetry:'Poetry',fiction:'Fiction',prompts:prompt ? 'Thought' : 'Prompt'}[spaceId] || 'Thought';
+  const typeSelect = '<label>Writing type<select name="type">' + Object.keys(types).map(type => '<option' + (type === defaultType ? ' selected' : '') + '>' + type + '</option>').join('') + '</select></label>';
+  openDialog(draft ? 'Prepare public version' : community ? 'Write a community post' : 'Write a post',form('post',typeSelect + '<label>Title (optional)<input name="title" maxlength="90" placeholder="Give it a title"></label>'
+    + '<label>Your writing<textarea name="text" required maxlength="4000" placeholder="Start with whatever comes to mind…"></textarea></label>'
+    + shareTo,draft ? 'Publish to main feed' : 'Publish post'),draft ? 'Edit this copy for the main feed. Only the title and writing will be shared.' : community ? 'Only members of ' + community.name + ' can read this post.' : prompt ? dailyPrompt : 'Your post appears in the main feed.');
+  if (draft) {
+    const fields = dialog.querySelector('form').elements;
+    fields.title.value = draft.title;
+    fields.text.value = draft.text;
+    fields.type.value = draft.type;
+  }
+}
+
+function postDiscussion(id, suggested = false) {
+  const post = state.posts.find(item => item.id === id);
+  const items = (suggested ? post.suggestions : post.replies).map(reply => {
+    const writer = state.writers[reply.userId];
+    return '<div class="reply">' + avatar(writer,'mini') + '<div><strong>' + escape(writer.name) + '</strong><p>' + escape(reply.text) + '</p></div></div>';
+  });
+  const placeholder = suggested ? 'Point to a line or detail and say how you’d improve it.' : 'What stayed with you?';
+  const label = suggested ? 'Your suggestion' : 'Your reply';
+  const thread = suggested && !items.length ? '<p class="section-note">No suggestions yet. Offer the writer a specific, constructive edit.</p>' : '';
+  openDialog(suggested ? 'Suggestions' : 'Replies','<div class="reply-list">' + items.join('') + '</div>' + thread
+    + form(suggested ? 'suggestion' : 'reply','<input type="hidden" name="id" value="' + id + '"><label>' + label
+    + '<textarea name="text" required maxlength="1000" placeholder="' + placeholder + '"></textarea></label>',
+    suggested ? 'Send suggestion' : 'Send reply'),post.title);
+}
+
+function notice(message) {
+  const toast = document.querySelector('#toast');
+  toast.textContent = message;
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {toast.hidden = true;},2800);
+}
+
+async function refresh() {
+  if (mutating) return;
+  const start = revision;
+  const response = await fetch('/api/state');
+  if (!response.ok) throw new Error('Fidle couldn’t load. Try refreshing the page.');
+  const snapshot = await response.json();
+  if (start !== revision || mutating) return;
+  state = snapshot;
+  render();
+}
+
+async function mutate(name, data) {
+  if (mutating) throw new Error('One moment, another change is saving.');
+  mutating = true;
+  revision++;
+  try {
+    const response = await fetch('/api/' + name,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    const next = await response.json();
+    if (!response.ok) throw new Error(next.error);
+    state = next;
+    render();
+    return next;
+  } finally {
+    mutating = false;
+  }
+}
+
+document.querySelectorAll('[data-icon]').forEach(element => {element.innerHTML = icon(element.dataset.icon);});
+profileButton.innerHTML = '<span class="avatar" aria-hidden="true">GW</span>';
+
+document.addEventListener('click',async event => {
+  const button = event.target.closest('button[data-action]');
+  if (!button || !state) return;
+  const {action: name, id} = button.dataset;
+  try {
+    if (name === 'compose') {
+      const [page,routeId] = locationRoute().split('/');
+      const privateId = page === 'community' ? routeId : page === 'post' ? state.posts.find(post => post.id === routeId)?.communityId : undefined;
+      compose(id || (page === 'space' ? routeId : ''),false,getCommunity(privateId));
+    }
+    else if (name === 'public-copy') {
+      const draft = state.posts.find(post => post.id === id && post.communityId && post.userId === state.user.id);
+      if (draft) compose(undefined,false,undefined,draft);
+    }
+    else if (name === 'prompt') compose('prompts',true);
+    else if (name === 'create-space') openDialog('Create a space',form('space','<label>Space name<input name="name" required maxlength="40"></label>'
+      + '<label>Description<textarea name="description" required maxlength="180" placeholder="What will people write about here?"></textarea></label>','Create space'));
+    else if (name === 'create-community') openDialog('Create a private community',form('community','<label>Community name<input name="name" required maxlength="40" placeholder="e.g. Sunday Draft Club"></label>'
+      + '<label>Description<textarea name="description" required maxlength="180" placeholder="What brings this group together?"></textarea></label>','Create community'),
+      'Only invited members can see the posts and chat.');
+    else if (name === 'invite') {
+      button.disabled = true;
+      const {inviteToken} = await mutate('invite',{id});
+      const link = new URL(location.href);
+      link.hash = 'invite/' + inviteToken;
+      openDialog('Invite someone','<div class="dialog-form"><label>Invitation link<input id="invite-link" readonly value="' + escape(link.href)
+        + '"></label>' + action('Copy link','copy-invite',{className:'button primary'}) + '</div>','Share this link with one person. It can be used once.');
+      dialog.querySelector('#invite-link').select();
+    }
+    else if (name === 'copy-invite') {
+      const input = dialog.querySelector('#invite-link');
+      input.select();
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(input.value);
+        notice('Invitation link copied.');
+      }
+    }
+    else if (name === 'close') dialog.close();
+    else if (name === 'profile') editProfile();
+    else if (name === 'profile-filter') {
+      profileFilter = id;
+      render();
+      main.querySelector('.profile-filters [aria-pressed=true]')?.focus();
+    }
+    else if (name === 'tab') {
+      tab = id;
+      if (tab === 'For you' && forYouSort === 'Recommended') await refresh();
+      else render();
+      main.querySelector('.tab[aria-pressed="true"]')?.focus();
+    }
+    else if (name === 'writer') location.hash = 'writer/' + id;
+    else if (name === 'replies' || name === 'suggestions') postDiscussion(id,name === 'suggestions');
+    else if (name === 'share') {
+      const link = new URL(location.href);
+      link.hash = 'post/' + id;
+      if (navigator.clipboard) {
+        await navigator.clipboard.writeText(link.href);
+        notice('Post link copied.');
+      } else openDialog('Share this post','<div class="dialog-form"><label>Post link<input readonly value="' + escape(link.href) + '"></label></div>');
+    } else if (['like','save','join','follow'].includes(name)) {
+      await mutate(name,{id});
+      Array.from(document.querySelectorAll('button[data-action="' + name + '"]')).find(item => item.dataset.id === id)?.focus({preventScroll:true});
+      if (name === 'save') notice(state.user.saved.includes(id) ? 'Added to saved writing.' : 'Removed from saved writing.');
+    }
+  } catch (error) {
+    notice(error.message || 'Something went wrong. Try again.');
+  } finally {
+    if (name === 'invite') button.disabled = false;
+  }
+});
+
+document.addEventListener('submit',async event => {
+  const target = event.target;
+  if (target.matches('[data-chat-form]')) {
+    event.preventDefault();
+    await sendChat(target);
+    return;
+  }
+  if (!target.matches('[data-form]')) return;
+  event.preventDefault();
+  const name = target.dataset.form;
+  const fields = new FormData(target);
+  const data = Object.fromEntries(fields);
+  if (name === 'post') data.spaceIds = fields.getAll('spaceIds');
+  const submit = target.querySelector('[type=submit]');
+  if (submit.disabled) return;
+  submit.disabled = true;
+  try {
+    const result = await mutate(name,data);
+    if (name === 'reply' || name === 'suggestion') {
+      if (target.isConnected && dialog.open) postDiscussion(data.id,name === 'suggestion');
+    }
+    else dialog.close();
+    if (name === 'post') {
+      location.hash = data.communityId ? communityLink(getCommunity(data.communityId)) : 'post/' + state.posts[0].id;
+      notice('Your writing is posted.');
+    }
+    if (name === 'community' || name === 'accept-invite') {
+      const link = communityLink(getCommunity(result.communityId));
+      if (name === 'accept-invite') location.replace(link);
+      else location.hash = link;
+      notice(name === 'community' ? 'Your community is ready.' : 'You’ve joined the community.');
+    }
+    if (name === 'space') {
+      const space = state.spaces.find(item => item.name === data.name.trim());
+      location.hash = spaceLink(space);
+      notice('Your space is ready.');
+    }
+    if (name === 'profile') notice('Profile saved.');
+  } catch (error) {
+    target.querySelector('.dialog-footer').previousElementSibling.textContent = error.message || 'Try again.';
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+document.querySelector('#search-form').addEventListener('submit',event => {
+  event.preventDefault();
+  if (locationRoute() !== 'search') location.hash = 'search';
+  else render();
+});
+search.addEventListener('input',() => {
+  if (locationRoute() !== 'search') location.hash = 'search';
+  else if (state) main.innerHTML = searchPage();
+});
+document.addEventListener('keydown',event => {
+  if (event.key === '/' && !dialog.open && !event.target.matches('input,textarea,select,[contenteditable]')) {
+    event.preventDefault();
+    search.focus();
+  }
+});
+main.addEventListener('change',event => {
+  if (event.target.matches('.chat-room-picker')) {
+    location.hash = event.target.value;
+    return;
+  }
+  if (event.target.id !== 'sort') return;
+  if (locationRoute() === 'home' && tab === 'For you') forYouSort = event.target.value;
+  else sort = event.target.value;
+  render();
+  main.querySelector('#sort')?.focus();
+});
+document.querySelector('.skip').addEventListener('click',event => {
+  event.preventDefault();
+  main.focus();
+});
+window.addEventListener('hashchange',() => {
+  if (dialog.open) dialog.close();
+  profileFilter = 'All';
+  render();
+  window.scrollTo(0,0);
+  if (locationRoute() !== 'search') {
+    main.focus({preventScroll:true});
+    refresh().catch(() => {});
+  }
+});
+window.addEventListener('focus',() => {
+  if (state && !dialog.open) refresh().catch(() => {});
+  pollChat();
+});
+document.addEventListener('visibilitychange',pollChat);
+setInterval(pollChat,2000);
+refresh().catch(error => {main.innerHTML = empty('Fidle couldn’t load',error.message);});
