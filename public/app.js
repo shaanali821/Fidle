@@ -361,11 +361,21 @@ function writerPage(writer) {
     + (gallery ? '<div class="profile-gallery">' + gallery + '</div>' : empty('No posts yet',own ? 'Your published writing will appear here.' : 'Check back for new writing.')) + '</section>';
 }
 
+const usernameField = '<label>Username<input name="username" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_]+" autocomplete="username" autocapitalize="none" spellcheck="false"></label>';
+const usernameHelp = '<p id="username-help" class="auth-help">Use 3–24 letters, numbers or underscores. Usernames are saved in lowercase.</p>';
+
+function usernamePage() {
+  return '<section class="panel auth-card"><h1 class="section-title">Choose your username</h1>'
+    + '<p class="auth-intro">Your unique username appears on your profile and alongside your writing.</p>'
+    + form('auth/username',usernameField + usernameHelp,'Save username')
+    + action('Sign out','signout',{className:'button subtle'}) + '</section>';
+}
+
 function authPage(signup) {
   if (state.user.signedIn) return '<section class="panel auth-card"><h1 class="section-title">You’re signed in</h1><a class="button primary" href="#profile">Go to your profile</a></section>';
   const heading = signup ? 'Create your Fidle account' : 'Sign in to Fidle';
   const fields = (signup ? '<label>Display name<input name="name" required maxlength="40" autocomplete="name"></label>' : '')
-    + '<label>Username<input name="username" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_]+" autocomplete="username" autocapitalize="none" spellcheck="false"></label>'
+    + usernameField + (signup ? usernameHelp : '')
     + '<label>Password<input name="password" type="password" required maxlength="128" '
     + (signup ? 'autocomplete="new-password" minlength="12"' : 'autocomplete="current-password"') + '></label>' + (signup ? '<p class="auth-help">Use at least 12 characters.</p>' : '');
   const enabled = state.authProviders ?? {};
@@ -375,7 +385,7 @@ function authPage(signup) {
       : '<a class="button outline" href="/auth/' + key + '/start">' + content + '</a>')
       : '<button class="button outline" type="button" disabled>' + content + '</button>';
   }).join('');
-  const providerErrors = {unavailable:'That sign-in option is awaiting setup.',expired:'The sign-in request expired. Start again.',cancelled:'Sign-in was cancelled.',failed:'Couldn’t sign in. Try again.'};
+  const providerErrors = {unavailable:'That sign-in option is awaiting setup.',expired:'The sign-in request expired. Start again.',cancelled:'Sign-in was cancelled.',failed:'Fidle couldn’t finish signing you in. Please try again.',configuration:'This sign-in provider needs to be reconnected by the site owner.',provider:'Fidle couldn’t reach or verify your sign-in provider. Please try again.',handoff:'The sign-in session couldn’t return to Fidle. Start again in this tab.'};
   const errorKey = new URLSearchParams(location.search).get('auth');
   const message = Object.hasOwn(providerErrors,errorKey) ? '<p class="form-error" role="alert">' + providerErrors[errorKey] + '</p>' : '';
   return '<section class="panel auth-card"><h1 class="section-title">' + heading + '</h1>'
@@ -403,6 +413,16 @@ function render() {
   if (!state) return;
   const route = locationRoute();
   const [page,id,channel] = route.split('/');
+  const needsUsername = state.user.needsUsername;
+  if (needsUsername && !main.querySelector('[data-form="auth/username"]')) {
+    if (dialog.open) dialog.close();
+    document.querySelector('.layout').classList.remove('community-layout');
+    discover.hidden = true;
+    signInLink.hidden = true;
+    profileButton.innerHTML = avatar(state.user);
+    main.innerHTML = usernamePage();
+  }
+  if (needsUsername) return;
   const space = page === 'space' ? getSpace(id) : undefined;
   const community = page === 'community' && id ? getCommunity(id) : undefined;
   const chatting = (page === 'community' && id === 'global') || Boolean((space || community) && channel === 'chat');
@@ -593,7 +613,14 @@ document.addEventListener('click',async event => {
   if (!button || !state) return;
   const {action: name, id} = button.dataset;
   try {
-    if (name === 'provider') await fidleConnection.signIn(id);
+    if (state.user.needsUsername && name !== 'signout') {
+      main.querySelector('[name="username"]')?.focus();
+      return;
+    }
+    if (name === 'provider') {
+      button.disabled = true;
+      await fidleConnection.signIn(id);
+    }
     else if (name === 'compose') {
       const [page,routeId] = locationRoute().split('/');
       const privateId = page === 'community' ? routeId : page === 'post' ? state.posts.find(post => post.id === routeId)?.communityId : undefined;
@@ -661,7 +688,7 @@ document.addEventListener('click',async event => {
   } catch (error) {
     notice(error.message || 'Something went wrong. Try again.');
   } finally {
-    if (name === 'invite') button.disabled = false;
+    if (name === 'invite' || name === 'provider') button.disabled = false;
   }
 });
 
@@ -703,12 +730,12 @@ document.addEventListener('submit',async event => {
       notice('Your space is ready.');
     }
     if (name === 'profile') notice('Profile saved.');
-    if (name === 'auth/signup' || name === 'auth/signin') {
+    if (['auth/signup','auth/signin','auth/username'].includes(name)) {
       history.replaceState(null,'',location.pathname + '#profile');
       render();
       main.focus({preventScroll:true});
       window.scrollTo(0,0);
-      notice(name === 'auth/signup' ? 'Account created.' : 'Signed in.');
+      notice(name === 'auth/username' ? 'Username saved.' : name === 'auth/signup' ? 'Account created.' : 'Signed in.');
     }
   } catch (error) {
     target.querySelector('.dialog-footer').previousElementSibling.textContent = error.message || 'Try again.';
@@ -724,7 +751,7 @@ document.querySelector('#search-form').addEventListener('submit',event => {
 });
 search.addEventListener('input',() => {
   if (locationRoute() !== 'search') location.hash = 'search';
-  else if (state) main.innerHTML = searchPage();
+  else if (state && !state.user.needsUsername) main.innerHTML = searchPage();
 });
 document.addEventListener('keydown',event => {
   if (event.key === '/' && !dialog.open && !event.target.matches('input,textarea,select,[contenteditable]')) {

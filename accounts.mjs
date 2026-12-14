@@ -20,16 +20,23 @@ function digest(password,salt) {
   return scrypt(encoder.encode(password),decode(salt),passwordCost);
 }
 
+export function usernameInput(value) {
+  if (typeof value !== 'string' || value.length < 3 || value.length > 24 || /[^A-Za-z0-9_]/.test(value)) {
+    fail(400,'Use 3–24 letters, numbers or underscores for your username.');
+  }
+  const username = value.toLowerCase();
+  return {username,id:'username:' + username};
+}
+
 export function credentials(data,signup) {
-  const username = typeof data.username === 'string' ? data.username.trim().toLowerCase() : '';
-  if (!/^[a-z0-9_]{3,24}$/.test(username)) fail(400,'Use 3–24 letters, numbers or underscores for your username.');
+  const input = usernameInput(data.username);
   const password = typeof data.password === 'string' ? data.password : '';
   if (password.length < (signup ? 12 : 1) || password.length > 128) {
     fail(400,signup ? 'Use a password with 12–128 characters.' : 'Enter your password.');
   }
   const name = typeof data.name === 'string' ? data.name.trim() : '';
   if (signup && (!name || name.length > 40)) fail(400,'Enter a display name up to 40 characters.');
-  return {username,password,name,id:'username:' + username};
+  return {...input,password,name};
 }
 
 export function createPassword(password) {
@@ -38,12 +45,13 @@ export function createPassword(password) {
 }
 
 export function checkPassword(password,account) {
-  const salt = account?.salt ?? encode(new Uint8Array(32));
-  const expected = account ? decode(account.hash) : new Uint8Array(32);
+  const hasPassword = typeof account?.hash === 'string' && typeof account.salt === 'string';
+  const salt = hasPassword ? account.salt : encode(new Uint8Array(32));
+  const expected = hasPassword ? decode(account.hash) : new Uint8Array(32);
   const actual = digest(password,salt);
   let difference = 0;
   for (let offset = 0; offset < actual.length; offset++) difference |= actual[offset] ^ expected[offset];
-  return Boolean(account) && difference === 0;
+  return hasPassword && difference === 0;
 }
 
 export async function sessionKey(token) {

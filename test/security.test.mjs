@@ -15,6 +15,8 @@ test('sessions, community privacy, invitations, chat upgrades and request limits
     const fetchProvider = globalThis.fetch;
     globalThis.fetch = (url, options) => {
       if (String(url) === 'https://oauth2.googleapis.com/token') {
+        const form = new URLSearchParams(options.body);
+        if (form.get('code') === 'bad-client') return Response.json({error:'invalid_client'},{status:401});
         return Response.json({access_token:'local-test-access'});
       }
       if (String(url) === 'https://openidconnect.googleapis.com/v1/userinfo') {
@@ -72,6 +74,9 @@ test('sessions, community privacy, invitations, chat upgrades and request limits
   const signup = await owner.api('auth/signup',{name:'Writer',username,password});
   assert.equal(signup.body.user.id,originalId);
   assert.equal(signup.body.user.signedIn,true);
+  assert.equal(signup.body.user.username,username);
+  assert.equal(signup.body.user.handle,username);
+  assert.equal(signup.body.user.needsUsername,false);
   const sessionToken = owner.cookies.get('fidle-account');
   const community = (await owner.api('community',{name:'Workshop',description:'Private writing'})).body.communityId;
   assert.ok(community);
@@ -153,6 +158,16 @@ test('sessions, community privacy, invitations, chat upgrades and request limits
   const pagesAccount = await browser.api('state',undefined,accountHeaders);
   assert.equal(pagesAccount.body.user.signedIn,true);
   assert.equal(pagesAccount.body.user.id,pagesGuest.body.user.id);
+  assert.equal(pagesAccount.body.user.needsUsername,true);
+  assert.equal((await browser.api('post',{type:'Poetry',text:'Draft'},accountHeaders)).status,403);
+  assert.equal((await browser.api('auth/username',{username:'bad-name'},accountHeaders)).status,400);
+  assert.equal((await browser.api('auth/username',{username:username.toUpperCase()},accountHeaders)).status,409);
+  const claimed = await browser.api('auth/username',{username:'Pages_Writer7'},accountHeaders);
+  assert.equal(claimed.status,200);
+  assert.equal(claimed.body.user.handle,'pages_writer7');
+  assert.equal(claimed.body.user.needsUsername,false);
+  assert.equal((await visitor.api('auth/signin',{username:'pages_writer7',password})).status,401);
+  assert.equal((await visitor.api('auth/signup',{name:'Another writer',username:'PAGES_WRITER7',password})).status,409);
   assert.equal((await browser.api('chat?room='+community,undefined,accountHeaders)).status,404);
   const inviteForPages = (await owner.api('invite',{id:community})).body.inviteToken;
   assert.ok(inviteForPages);
@@ -162,6 +177,20 @@ test('sessions, community privacy, invitations, chat upgrades and request limits
   const limited = await owner.api('post',{type:'Thought',text:'Another draft'});
   assert.equal(limited.status,429);
   assert.ok(limited.headers.get('retry-after'));
+  const directLaunch = await fetch(origin+'/auth/google/start',{redirect:'manual'});
+  const directState = new URL(directLaunch.headers.get('Location')).searchParams.get('state');
+  const directCookie = directLaunch.headers.getSetCookie()[0].split(';')[0];
+  const invalid = await fetch(origin+'/auth/google/return?'+new URLSearchParams({state:directState,code:'bad-client'}),{
+    headers:{cookie:directCookie},redirect:'manual'
+  });
+  assert.equal(invalid.headers.get('Location'),'/?auth=configuration#signin');
+  const returning = await fetch(origin+'/auth/google/return?'+new URLSearchParams({state:directState,code:'local-test'}),{
+    headers:{cookie:directCookie},redirect:'manual'
+  });
+  assert.equal(returning.headers.get('Location'),'/#profile');
+  const returningAccount = returning.headers.getSetCookie().find(cookie => cookie.startsWith('fidle-account=')).split(';')[0];
+  const returningState = await fetch(origin+'/api/state',{headers:{cookie:returningAccount}});
+  assert.equal((await returningState.json()).user.username,'pages_writer7');
   const page = await (await fetch(origin)).text();
   assert.match(page,/<script defer src="\.\/app.js">/);
 });

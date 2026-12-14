@@ -36,11 +36,16 @@ export async function requestData(request, limit) {
   fail(400,'Check your input.');
 }
 
+export function reservedUsername(username) {
+  return seed.writers.some(writer => writer.handle === username);
+}
+
 export function createService(state) {
   function publicWriter(user) {
     const {id, name, handle, avatar, bio = '', poemTitle = '', poem = '', photoVersion} = user;
     const photoUrl = photoVersion ? '/profile-photos/' + id + '/' + photoVersion + '.jpg' : undefined;
-    return {id, name, handle, avatar, bio, poemTitle, poem, photoUrl};
+    const username = state.usernames.get(id);
+    return {id, name, handle:username ?? handle, avatar, bio, poemTitle, poem, photoUrl};
   }
 
   function memberCommunity(user, id) {
@@ -71,7 +76,7 @@ export function createService(state) {
       ...space, count:space.count+Object.values(state.users).filter(writer => writer.joined.includes(space.id)).length
     }));
     const {joined,saved,following} = user;
-    return {user:{...writers[user.id], joined,saved,following}, writers, posts, spaces, communities,
+    return {user:{...writers[user.id], username:state.usernames.get(user.id), joined,saved,following}, writers, posts, spaces, communities,
       recommendedPostIds:rankRecommendations(user,state.posts,users)};
   }
 

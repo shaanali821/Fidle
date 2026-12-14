@@ -1,5 +1,5 @@
 const fidleConnection = (() => {
-  const pages = location.origin === 'https://shaanali821.github.io' && location.pathname === '/Fidle/';
+  const pages = location.origin === 'https://shaanali821.github.io' && /^\/Fidle(?:\/(?:index\.html)?)?$/.test(location.pathname);
   const origin = pages ? 'https://fidle-writing.shaanali8213.chatgpt.site' : location.origin;
   const sessionKey = 'fidle.pages.session';
   const verifierKey = 'fidle.pages.signin';
@@ -37,16 +37,16 @@ const fidleConnection = (() => {
     if (!pages) return;
     const code = location.hash.match(/^#signin\/([0-9a-f-]{36})$/)?.[1];
     if (!code) return;
-    history.replaceState(null,'','#signin');
     const verifier = sessionStorage.getItem(verifierKey);
-    sessionStorage.removeItem(verifierKey);
     try {
       if (!verifier) throw new Error('Missing sign-in attempt');
       const response = await post('/api/pages/exchange',{code,verifier});
       if (!response.ok) throw new Error('Could not finish sign-in');
       history.replaceState(null,'','#profile');
     } catch {
-      history.replaceState(null,'','?auth=failed#signin');
+      history.replaceState(null,'','?auth=handoff#signin');
+    } finally {
+      sessionStorage.removeItem(verifierKey);
     }
   }
 

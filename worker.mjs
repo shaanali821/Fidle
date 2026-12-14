@@ -1,5 +1,5 @@
-import {createService,fail,initialState,requestData} from './fidle.mjs';
-import {checkPassword,createPassword,credentials,limitRequests,sessionKey} from './accounts.mjs';
+import {createService,fail,initialState,requestData,reservedUsername} from './fidle.mjs';
+import {checkPassword,createPassword,credentials,limitRequests,sessionKey,usernameInput} from './accounts.mjs';
 import {handleOAuth,providers} from './oauth.mjs';
 import {beginPagesSignIn,finishPagesSignIn,pagesOrigin,pagesRequest,sessionHeader} from './pages.mjs';
 import assets from './site-assets.mjs';
@@ -48,6 +48,8 @@ async function readState(db, token, accountId, room, cursor = 0, inviteToken) {
   const key = token?.startsWith('sha256:') ? token : token ? await sessionKey(token) : '';
   const queries = [
     db.prepare('SELECT revision FROM fidle_revision WHERE id = 1'),
+    db.prepare(`SELECT json_extract(value,'$.userId') AS userId, substr(id,10) AS username
+      FROM fidle_records WHERE kind = 'account' AND id >= 'username:' AND id < 'username;'`),
     db.prepare(`SELECT kind,id,value FROM fidle_records
       WHERE kind IN ('user','post','space','community') OR (kind = 'session' AND id IN (?,?))
         OR (kind = 'account' AND id = ?) OR (kind = 'invite' AND id IN (?,?))
@@ -63,9 +65,10 @@ async function readState(db, token, accountId, room, cursor = 0, inviteToken) {
       (SELECT MAX(position)+1 FROM fidle_messages WHERE room = ?),
       (SELECT json_array_length(value) FROM fidle_records WHERE kind = 'chat' AND id = ?),0) AS total`).bind(room,room)
   );
-  const [head,records,messages,latest] = await db.batch(queries);
+  const [head,usernames,records,messages,latest] = await db.batch(queries);
   const revision = head.results[0].revision;
   const state = revision === 0 ? initialState() : {users:{},sessions:{},chats:{},posts:[],spaces:[],communities:[],invites:[]};
+  state.usernames = new Map(usernames.results.map(({userId,username}) => [userId,username]));
   if (revision > 0 && room) {
     state.chatPage = {room,cursor,total:latest.results[0].total};
     state.chats = Object.create(null);
@@ -145,6 +148,7 @@ async function writeState(db, {revision,state,previous,account,accountId,pagesGr
 
 function accountBody(body,signedIn,env) {
   body.user.signedIn = signedIn;
+  body.user.needsUsername = signedIn && !body.user.username;
   body.authProviders = providers(env);
   return body;
 }
@@ -167,6 +171,15 @@ async function accountSession(request,env,action,identity,pagesAttempt) {
       nextToken = auth.session;
       cookies = guestCookies(nextToken);
       signedIn = false;
+    } else if (action === 'username') {
+      auth = service.authenticate(token,sessionCookieType(context,token,pages,accountCookie),legacyGuest);
+      if (!auth.signedIn) fail(401,'Sign in before choosing a username.');
+      const current = context.state.usernames.get(auth.user.id);
+      if (current === identity.username) return {body:accountBody(service.snapshot(auth.user),true,env)};
+      if (current) fail(409,'Your account already has a username.');
+      if (context.account) fail(409,'That username is taken.');
+      context.account = {userId:auth.user.id};
+      context.state.usernames.set(auth.user.id,identity.username);
     } else {
       if (action === 'signup' && context.account) fail(409,'That username is taken.');
       if (action === 'signin' && (!context.account || context.account.hash !== identity.hash)) fail(401,'Username or password is incorrect.');
@@ -175,6 +188,7 @@ async function accountSession(request,env,action,identity,pagesAttempt) {
         if (auth.signedIn) fail(409,'Sign out of this account before creating another.');
         if (identity.name) auth.user.name = identity.name;
         context.account = {userId:auth.user.id,...identity.password};
+        if (action === 'signup') context.state.usernames.set(auth.user.id,identity.username);
       }
       const user = context.state.users[context.account.userId];
       if (!user) fail(401,'Could not open that account.');
@@ -203,21 +217,27 @@ function sessionCookieType(context,token,pages,accountCookie) {
 
 async function handleAccount(request,url,env) {
   const action = url.pathname.slice('/api/auth/'.length);
-  if (request.method !== 'POST' || !['signup','signin','signout'].includes(action)) fail(404,'Page not found.');
-  await limitRequests(env.DB,request,action === 'signout' ? 'guest' : action);
+  if (request.method !== 'POST' || !['signup','signin','signout','username'].includes(action)) fail(404,'Page not found.');
+  await limitRequests(env.DB,request,action === 'signout' ? 'guest' : action === 'username' ? 'write' : action);
   const data = await requestData(request,4096);
   if (action === 'signout') {
     const result = await accountSession(request,env,action);
     return apiResponse(result,result.cookies,result.token);
   }
+  if (action === 'username') {
+    const input = usernameInput(data.username);
+    if (reservedUsername(input.username)) fail(409,'That username is taken.');
+    return apiResponse(await accountSession(request,env,action,input));
+  }
   const input = credentials(data,action === 'signup');
+  if (action === 'signup' && reservedUsername(input.username)) fail(409,'That username is taken.');
   if (action === 'signin') await limitRequests(env.DB,request,'username',input.id);
   const row = await env.DB.prepare("SELECT value FROM fidle_records WHERE kind = 'account' AND id = ?").bind(input.id).first();
   const account = row ? JSON.parse(row.value) : null;
   if (action === 'signin' && !checkPassword(input.password,account)) fail(401,'Username or password is incorrect.');
   if (action === 'signup' && account) fail(409,'That username is taken.');
   const identity = action === 'signup'
-    ? {id:input.id,name:input.name,password:createPassword(input.password)}
+    ? {id:input.id,username:input.username,name:input.name,password:createPassword(input.password)}
     : {id:input.id,hash:account.hash};
   const result = await accountSession(request,env,action,identity);
   return apiResponse(result,result.cookies,result.token);
@@ -252,6 +272,9 @@ async function handleApi(request, url, env) {
       guestLimited = true;
     }
     if (method === 'POST' && token && session && !migrated) fail(401,'Refresh the page to continue.');
+    if (signedIn && method === 'POST' && url.pathname !== '/api/read' && !context.state.usernames.has(user.id)) {
+      fail(403,'Choose a username before posting or editing.');
+    }
     const result = service.dispatch(user,method,url,data);
     if (result.body?.user) accountBody(result.body,signedIn,env);
     if (!session && !result.changed && !context.previous.has('session/' + token)) return apiResponse(result);

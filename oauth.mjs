@@ -61,7 +61,8 @@ async function start(url,provider,config,ticket) {
   const verifier = randomKey();
   const destination = new URL(config.authorize);
   destination.search = new URLSearchParams({
-    client_id:config.id,redirect_uri:callback(url,provider),response_type:'code',scope:config.scope,state
+    client_id:config.id,redirect_uri:callback(url,provider),response_type:'code',scope:config.scope,state,
+    ...(provider === 'google' ? {prompt:'select_account'} : {})
   });
   if (config.pkce) {
     const challenge = await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier));
@@ -72,17 +73,44 @@ async function start(url,provider,config,ticket) {
   return redirect(destination.href,[attemptCookie(cookie,600)]);
 }
 
+class ProviderError extends Error {
+  constructor(reason,stage,status) {
+    super(reason);
+    this.stage = stage;
+    this.status = status;
+  }
+}
+
+async function providerJson(url,options,stage) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(),10000);
+  try {
+    const response = await fetch(url,{...options,redirect:'manual',signal:controller.signal});
+    const body = await response.json().catch(() => null);
+    if (!response.ok || !body) {
+      const reason = ['invalid_client','unauthorized_client','invalid_grant'].includes(body?.error)
+        ? body.error : 'provider_rejected';
+      throw new ProviderError(reason,stage,response.status);
+    }
+    return body;
+  } catch (error) {
+    if (error instanceof ProviderError) throw error;
+    throw new ProviderError(controller.signal.aborted ? 'provider_timeout' : 'provider_unreachable',stage);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function providerIdentity(provider,config,url,attempt) {
-  const token = await fetch(config.token,{
-    method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{'Content-Type':'application/x-www-form-urlencoded'},
-    body:new URLSearchParams({
-      client_id:config.id,client_secret:config.secret,redirect_uri:callback(url,provider),grant_type:'authorization_code',
-      code:url.searchParams.get('code'),...(config.pkce ? {code_verifier:attempt.verifier} : {})
-    })
+  const form = new URLSearchParams({
+    client_id:config.id,client_secret:config.secret,redirect_uri:callback(url,provider),grant_type:'authorization_code',
+    code:url.searchParams.get('code'),...(config.pkce ? {code_verifier:attempt.verifier} : {})
   });
-  if (!token.ok) fail(401,'Sign-in was declined.');
-  const {access_token:accessToken} = await token.json();
-  if (typeof accessToken !== 'string' || !accessToken) fail(401,'Sign-in was declined.');
+  const {access_token:accessToken} = await providerJson(config.token,{
+    method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},
+    body:form.toString()
+  },'token');
+  if (typeof accessToken !== 'string' || !accessToken) throw new ProviderError('provider_rejected','token');
   const profileUrl = new URL(config.profile);
   if (provider === 'facebook') {
     const encoder = new TextEncoder();
@@ -90,10 +118,10 @@ async function providerIdentity(provider,config,url,attempt) {
     const proof = await crypto.subtle.sign('HMAC',key,encoder.encode(accessToken));
     profileUrl.searchParams.set('appsecret_proof',Array.from(new Uint8Array(proof),byte => byte.toString(16).padStart(2,'0')).join(''));
   }
-  const response = await fetch(profileUrl,{redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer ' + accessToken}});
-  if (!response.ok) fail(401,'Sign-in was declined.');
-  const profile = await response.json();
-  if (typeof profile[config.subject] !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(profile[config.subject])) fail(401,'Sign-in was declined.');
+  const profile = await providerJson(profileUrl,{headers:{Authorization:'Bearer ' + accessToken}},'profile');
+  if (typeof profile[config.subject] !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(profile[config.subject])) {
+    throw new ProviderError('provider_rejected','profile');
+  }
   return {id:provider + ':' + profile[config.subject],name:String(profile.name ?? '').trim().slice(0,40)};
 }
 
@@ -124,7 +152,16 @@ export async function handleOAuth(request,url,env,complete) {
     const result = await complete(identity,pages);
     if (pages) return redirect(pagesDestination('#signin/' + result.code),[clear]);
     return redirect('/#profile',[clear,...result.cookies]);
-  } catch {
-    return redirect(home('/?auth=failed#signin'),[clear]);
+  } catch (error) {
+    let reason = 'failed';
+    if (error instanceof ProviderError) {
+      console.warn('Fidle OAuth',provider,error.stage,error.message,error.status ?? '');
+      if (['invalid_client','unauthorized_client'].includes(error.message)) reason = 'configuration';
+      else if (error.message === 'invalid_grant') reason = 'expired';
+      else reason = 'provider';
+    } else {
+      console.warn('Fidle OAuth',provider,'session',error.status ?? 500);
+    }
+    return redirect(home('/?auth=' + reason + '#signin'),[clear]);
   }
 }
