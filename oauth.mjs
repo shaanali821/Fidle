@@ -1,4 +1,4 @@
-import {encode,limitAuth,randomKey} from './accounts.mjs';
+import {encode,limitRequests,randomKey} from './accounts.mjs';
 import {fail} from './fidle.mjs';
 
 const google = {
@@ -46,7 +46,7 @@ function redirect(destination,cookies = []) {
 }
 
 function getAttempt(request,url) {
-  const name = url.hostname === 'localhost' ? '(?:__Host-)?fidle-oauth' : '__Host-fidle-oauth';
+  const name = url.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(url.hostname) ? '(?:__Host-)?fidle-oauth' : '__Host-fidle-oauth';
   const encoded = (request.headers.get('cookie') ?? '').match(new RegExp('(?:^|;\\s*)' + name + '=([^;]+)'))?.[1];
   try {
     return encoded ? JSON.parse(decodeURIComponent(encoded)) : null;
@@ -73,7 +73,7 @@ async function start(url,provider,config) {
 
 async function providerIdentity(provider,config,url,attempt) {
   const token = await fetch(config.token,{
-    method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{'Content-Type':'application/x-www-form-urlencoded'},
     body:new URLSearchParams({
       client_id:config.id,client_secret:config.secret,redirect_uri:callback(url,provider),grant_type:'authorization_code',
       code:url.searchParams.get('code'),...(config.pkce ? {code_verifier:attempt.verifier} : {})
@@ -89,7 +89,7 @@ async function providerIdentity(provider,config,url,attempt) {
     const proof = await crypto.subtle.sign('HMAC',key,encoder.encode(accessToken));
     profileUrl.searchParams.set('appsecret_proof',Array.from(new Uint8Array(proof),byte => byte.toString(16).padStart(2,'0')).join(''));
   }
-  const response = await fetch(profileUrl,{headers:{Authorization:'Bearer ' + accessToken}});
+  const response = await fetch(profileUrl,{redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer ' + accessToken}});
   if (!response.ok) fail(401,'Sign-in was declined.');
   const profile = await response.json();
   if (typeof profile[config.subject] !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(profile[config.subject])) fail(401,'Sign-in was declined.');
@@ -102,12 +102,12 @@ export async function handleOAuth(request,url,env,complete) {
   const config = providerConfig(provider,env);
   if (!config) return redirect('/?auth=unavailable#signin');
   if (step === 'start') {
-    await limitAuth(env.DB,request,'oauth');
+    await limitRequests(env.DB,request,'oauth');
     return start(url,provider,config);
   }
   const attempt = getAttempt(request,url);
   const clear = attemptCookie('',0);
-  if (!attempt || attempt.provider !== provider || attempt.expires < Date.now() || attempt.state !== url.searchParams.get('state')) {
+  if (!attempt || attempt.provider !== provider || !Number.isSafeInteger(attempt.expires) || attempt.expires <= Date.now() || attempt.state !== url.searchParams.get('state')) {
     return redirect('/?auth=expired#signin',[clear]);
   }
   if (!url.searchParams.get('code')) return redirect('/?auth=cancelled#signin',[clear]);

@@ -449,7 +449,7 @@ function openDialog(title, content, description = '') {
 }
 
 function form(name, fields, button) {
-  return '<form class="dialog-form" data-form="' + name + '">' + fields + '<p class="form-error" role="alert"></p><div class="dialog-footer"><button type="submit" class="button primary">' + button + '</button></div></form>';
+  return '<form method="post" class="dialog-form" data-form="' + name + '">' + fields + '<p class="form-error" role="alert"></p><div class="dialog-footer"><button type="submit" class="button primary">' + button + '</button></div></form>';
 }
 
 function editProfile() {
@@ -613,7 +613,7 @@ document.addEventListener('click',async event => {
       const link = new URL(location.href);
       link.hash = 'invite/' + inviteToken;
       openDialog('Invite someone','<div class="dialog-form"><label>Invitation link<input id="invite-link" readonly value="' + escape(link.href)
-        + '"></label>' + action('Copy link','copy-invite',{className:'button primary'}) + '</div>','Share this link with one person. It can be used once.');
+        + '"></label>' + action('Copy link','copy-invite',{className:'button primary'}) + '</div>','Share this link with one person. It can be used once within 7 days.');
       dialog.querySelector('#invite-link').select();
     }
     else if (name === 'copy-invite') {

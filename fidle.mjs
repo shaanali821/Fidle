@@ -81,7 +81,8 @@ export function createService(state) {
       fail(400,'Choose a supported profile photo.');
     }
     const content = value.slice('data:image/jpeg;base64,'.length);
-    const bytes = atob(content);
+    let bytes;
+    try { bytes = atob(content); } catch { fail(400,'Choose a supported profile photo.'); }
     if (bytes.length < 4 || bytes.charCodeAt(0) !== 255 || bytes.charCodeAt(1) !== 216 || bytes.charCodeAt(bytes.length - 2) !== 255 || bytes.charCodeAt(bytes.length - 1) !== 217 || btoa(bytes) !== content) {
       fail(400,'Choose a supported profile photo.');
     }
@@ -104,8 +105,9 @@ export function createService(state) {
     if (room !== 'global' && !state.spaces.some(space => space.id === room) && !memberCommunity(user,room)) fail(404,'Chat room not found.');
     const history = state.chats[room] ?? [];
     const cursor = Number(after ?? 0);
-    if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > history.length) fail(400,'Refresh the room to see its messages.');
-    const messages = history.slice(cursor).map(message => ({
+    if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > (state.chatPage?.total ?? history.length)) fail(400,'Refresh the room to see its messages.');
+    const page = state.chatPage ? history : history.slice(cursor,cursor+100);
+    const messages = page.map(message => ({
       ...message,
       writer:publicWriter(state.users[message.userId] ?? seed.writers.find(writer => writer.id === message.userId))
     }));
@@ -116,8 +118,10 @@ export function createService(state) {
     const result = chatMessages(user,data.room,data.cursor);
     if (data.room !== 'global' && !user.joined.includes(data.room) && !memberCommunity(user,data.room)) fail(403,'Join this space to send a message.');
     const message = {id:crypto.randomUUID(), userId:user.id, text:field(data,'text',1000), time:Date.now()};
-    (state.chats[data.room] ??= []).push(message);
-    result.messages.push({...message, writer:publicWriter(user)});
+    const position = state.chatPage?.total ?? state.chats[data.room]?.length ?? 0;
+    if (state.chatPage) state.pendingMessage = {room:data.room,position,message};
+    else (state.chats[data.room] ??= []).push(message);
+    if (result.cursor + result.messages.length === position) result.messages.push({...message,writer:publicWriter(user)});
     return result;
   }
 
@@ -151,11 +155,11 @@ export function createService(state) {
       const community = memberCommunity(user,data.id);
       if (!community || community.ownerId !== user.id) fail(404,'Community not found.');
       const token = crypto.randomUUID();
-      state.invites.push({token, communityId:community.id});
+      state.invites.push({token, communityId:community.id, expires:Date.now()+7*86400000});
       return {inviteToken:token};
     },
     'accept-invite'(user, data) {
-      const index = state.invites.findIndex(invite => invite.token === data.token);
+      const index = state.invites.findIndex(invite => invite.token === data.token && (invite.expires ?? Date.UTC(2026,11,21)) > Date.now());
       if (index === -1) fail(404,'This invitation is invalid or has already been used.');
       const community = state.communities.find(item => item.id === state.invites[index].communityId);
       if (!community.members.includes(user.id)) {
@@ -195,22 +199,36 @@ export function createService(state) {
   };
 
 
-  function authenticate(token) {
-    const record = token ? state.sessions[token] : null;
-    if (typeof record === 'string' && state.users[record]) return {user:state.users[record],signedIn:false};
-    if (record?.expires > Date.now() && state.users[record.userId]) return {user:state.users[record.userId],signedIn:true};
-    if (record) delete state.sessions[token];
+  function authenticate(token,accountCookie = false,legacyGuest = false, legacyRecord = false) {
+    let record = token ? state.sessions[token] : null;
+    // Old guest sessions had no server expiry. Give returning writers a bounded upgrade window.
+    if (typeof record === 'string' && legacyGuest && legacyRecord) {
+      record = {userId:record,guest:true,expires:Date.UTC(2027,11,14)};
+    }
+    if (record?.expires > Date.now() && state.users[record.userId]) {
+      const guest = record.guest === true;
+      if (guest !== accountCookie && (!legacyGuest || legacyRecord)) {
+        const user = state.users[record.userId];
+        if (!guest || !legacyGuest) return {user,signedIn:!guest};
+        // Upgrade a returning guest to a host-only cookie and retire the old credential.
+        delete state.sessions[token];
+        const session = crypto.randomUUID();
+        state.sessions[session] = {...record,expires:Date.now()+365*86400000};
+        return {user,session,signedIn:false,migrated:true};
+      }
+    }
+    if (record && record.expires <= Date.now()) delete state.sessions[token];
     const id = crypto.randomUUID();
     const session = crypto.randomUUID();
     const user = {id,name:'Guest Writer',handle:'writer-' + id.slice(0,8),avatar:'guest',joined:[],saved:[],following:[]};
     state.users[id] = user;
-    state.sessions[session] = id;
+    state.sessions[session] = {userId:id,guest:true,expires:Date.now()+365*86400000};
     return {user,session,signedIn:false};
   }
 
   function rotateSession(auth,token,userId) {
     if (token) delete state.sessions[token];
-    if (auth.session) delete state.sessions[auth.session];
+    if (auth?.session) delete state.sessions[auth.session];
     const session = crypto.randomUUID();
     state.sessions[session] = {userId,expires:Date.now()+30*24*60*60*1000};
     return session;

@@ -1,5 +1,5 @@
 import {createService,fail,initialState,requestData} from './fidle.mjs';
-import {checkPassword,createPassword,credentials,limitAuth} from './accounts.mjs';
+import {checkPassword,createPassword,credentials,limitRequests,sessionKey} from './accounts.mjs';
 import {handleOAuth,providers} from './oauth.mjs';
 import assets from './site-assets.mjs';
 
@@ -17,31 +17,62 @@ function apiResponse(result,cookies = []) {
 
 function tokenFrom(request) {
   const header = request.headers.get('cookie') ?? '';
-  const account = header.match(/(?:^|;\s*)__Host-fidle-account=([0-9a-f-]{36})(?:;|$)/)?.[1];
-  const localAccount = new URL(request.url).hostname === 'localhost'
-    ? header.match(/(?:^|;\s*)fidle-account=([0-9a-f-]{36})(?:;|$)/)?.[1] : null;
-  return account ?? localAccount ?? header.match(/(?:^|;\s*)fidle=([0-9a-f-]{36})(?:;|$)/)?.[1];
+  const url = new URL(request.url);
+  const local = url.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(url.hostname);
+  function cookie(name) {
+    return header.match(new RegExp('(?:^|;\\s*)' + name + '=([0-9a-f-]{36})(?:;|$)'))?.[1];
+  }
+  const account = cookie('__Host-fidle-account') ?? (local && cookie('fidle-account'));
+  if (account) return {token:account,accountCookie:true};
+  const guest = cookie('__Host-fidle-guest') ?? (local && cookie('fidle-guest'));
+  if (guest) return {token:guest,accountCookie:false};
+  return {token:cookie('fidle'),accountCookie:false,legacyGuest:true};
 }
 
 function sessionCookie(name,value,maxAge) {
   return name + '=' + value + '; Path=/; Max-Age=' + maxAge + '; HttpOnly; Secure; SameSite=Lax';
 }
 
-async function readState(db, token, accountId) {
-  const [head, records] = await db.batch([
+function guestCookies(token) {
+  return [sessionCookie('__Host-fidle-account','',0),sessionCookie('fidle','',0),
+    sessionCookie('__Host-fidle-guest',token,31536000)];
+}
+
+async function readState(db, token, accountId, room, cursor = 0, inviteToken) {
+  const key = token ? await sessionKey(token) : '';
+  const queries = [
     db.prepare('SELECT revision FROM fidle_revision WHERE id = 1'),
     db.prepare(`SELECT kind,id,value FROM fidle_records
-      WHERE kind NOT IN ('photo','session','account') OR (kind = 'session' AND id = ?)
-        OR (kind = 'account' AND id = ?) ORDER BY rowid DESC`).bind(token ?? '',accountId ?? '')
-  ]);
+      WHERE kind IN ('user','post','space','community') OR (kind = 'session' AND id IN (?,?))
+        OR (kind = 'account' AND id = ?) OR (kind = 'invite' AND id IN (?,?))
+      ORDER BY rowid DESC`).bind(key,token ?? '',accountId ?? '',inviteToken ?? '',inviteToken ? await sessionKey(inviteToken) : '')
+  ];
+  if (room) queries.push(
+    db.prepare(`SELECT value FROM (
+      SELECT message.key AS position,message.value FROM fidle_records AS legacy,json_each(legacy.value) AS message
+      WHERE legacy.kind = 'chat' AND legacy.id = ? AND message.key >= ? AND message.key < ?
+      UNION ALL SELECT position,value FROM fidle_messages WHERE room = ? AND position >= ? AND position < ?
+    ) ORDER BY position LIMIT 100`).bind(room,cursor,cursor+100,room,cursor,cursor+100),
+    db.prepare(`SELECT COALESCE(
+      (SELECT MAX(position)+1 FROM fidle_messages WHERE room = ?),
+      (SELECT json_array_length(value) FROM fidle_records WHERE kind = 'chat' AND id = ?),0) AS total`).bind(room,room)
+  );
+  const [head,records,messages,latest] = await db.batch(queries);
   const revision = head.results[0].revision;
   const state = revision === 0 ? initialState() : {users:{},sessions:{},chats:{},posts:[],spaces:[],communities:[],invites:[]};
+  if (revision > 0 && room) {
+    state.chatPage = {room,cursor,total:latest.results[0].total};
+    state.chats = Object.create(null);
+    state.chats[room] = messages.results.map(row => JSON.parse(row.value));
+  }
   const previous = new Map();
   let account;
   for (const {kind,id,value} of records.results) {
     const item = JSON.parse(value);
     previous.set(kind + '/' + id,value);
-    if (kind === 'account') account = item;
+    if (kind === 'session') state.sessions[token] = item;
+    else if (kind === 'account') account = item;
+    else if (kind === 'invite') state.invites.push({...item,token:inviteToken});
     else if (Object.hasOwn(dictionaries,kind)) state[dictionaries[kind]][id] = item;
     else state[collections[kind]].push(item);
   }
@@ -53,7 +84,7 @@ async function readState(db, token, accountId) {
   return {revision,state,previous,account,accountId};
 }
 
-function writeState(db, {revision,state,previous,account,accountId}) {
+async function writeState(db, {revision,state,previous,account,accountId}) {
   const writeId = crypto.randomUUID();
   const statements = [db.prepare('UPDATE fidle_revision SET revision = revision + 1, write_id = ? WHERE id = 1 AND revision = ?')
     .bind(writeId,revision)];
@@ -64,7 +95,12 @@ function writeState(db, {revision,state,previous,account,accountId}) {
   function put(kind,id,data) {
     const key = kind + '/' + id;
     const value = JSON.stringify(data);
-    if (value !== previous.get(key)) statements.push(upsert.bind(kind,id,value,writeId));
+    if (value !== previous.get(key)) {
+      if (value.length > 300000 && new TextEncoder().encode(value).byteLength > 1500000) {
+        fail(409,'This item has reached its storage limit.');
+      }
+      statements.push(upsert.bind(kind,id,value,writeId));
+    }
     previous.delete(key);
   }
 
@@ -74,11 +110,23 @@ function writeState(db, {revision,state,previous,account,accountId}) {
     if (photo) put('photo',id,{version:user.photoVersion,data:photo});
     else if (photo === '') statements.push(remove.bind('photo',id,writeId));
   }
-  for (const kind of ['session','chat']) {
-    for (const [id,value] of Object.entries(state[dictionaries[kind]])) put(kind,id,value);
+  for (const [token,session] of Object.entries(state.sessions)) put('session',await sessionKey(token),session);
+  const append = db.prepare(`INSERT INTO fidle_messages (room,position,value) SELECT ?,?,? WHERE ${guard}`);
+  if (revision === 0) {
+    for (const [room,messages] of Object.entries(state.chats)) {
+      messages.forEach((message,position) => statements.push(append.bind(room,position,JSON.stringify(message),writeId)));
+    }
+  } else if (state.pendingMessage) {
+    const {room,position,message} = state.pendingMessage;
+    statements.push(append.bind(room,position,JSON.stringify(message),writeId));
   }
   for (const [kind,name] of Object.entries(collections)) {
-    for (const item of state[name]) put(kind,kind === 'invite' ? item.token : item.id,item);
+    for (const item of state[name]) {
+      if (kind === 'invite') {
+        const {token,...invitation} = item;
+        put(kind,await sessionKey(token),invitation);
+      } else put(kind,item.id,item);
+    }
   }
   if (account) put('account',accountId,account);
   for (const key of previous.keys()) {
@@ -95,22 +143,23 @@ function accountBody(body,signedIn,env) {
 }
 
 async function accountSession(request,env,action,identity) {
-  const token = tokenFrom(request);
+  const {token,accountCookie,legacyGuest} = tokenFrom(request);
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     const context = await readState(env.DB,token,identity?.id);
     const service = createService(context.state);
-    let auth = service.authenticate(token);
+    let auth;
     let cookies;
     let signedIn = true;
     if (action === 'signout') {
       if (token) delete context.state.sessions[token];
-      if (!auth.session) auth = service.authenticate(undefined);
-      cookies = [sessionCookie('__Host-fidle-account','',0),sessionCookie('fidle',auth.session,31536000)];
+      auth = service.authenticate(undefined);
+      cookies = guestCookies(auth.session);
       signedIn = false;
     } else {
       if (action === 'signup' && context.account) fail(409,'That username is taken.');
       if (action === 'signin' && (!context.account || context.account.hash !== identity.hash)) fail(401,'Username or password is incorrect.');
       if (!context.account) {
+        auth = service.authenticate(token,accountCookie,legacyGuest,context.previous.has('session/' + token));
         if (auth.signedIn) fail(409,'Sign out of this account before creating another.');
         if (identity.name) auth.user.name = identity.name;
         context.account = {userId:auth.user.id,...identity.password};
@@ -119,7 +168,7 @@ async function accountSession(request,env,action,identity) {
       if (!user) fail(401,'Could not open that account.');
       const session = service.rotateSession(auth,token,user.id);
       auth = {user};
-      cookies = [sessionCookie('fidle','',0),sessionCookie('__Host-fidle-account',session,2592000)];
+      cookies = [sessionCookie('fidle','',0),sessionCookie('__Host-fidle-guest','',0),sessionCookie('__Host-fidle-account',session,2592000)];
     }
     const [commit] = await writeState(env.DB,context);
     if (commit.meta.changes === 1) return {body:accountBody(service.snapshot(auth.user),signedIn,env),cookies};
@@ -130,15 +179,14 @@ async function accountSession(request,env,action,identity) {
 async function handleAccount(request,url,env) {
   const action = url.pathname.slice('/api/auth/'.length);
   if (request.method !== 'POST' || !['signup','signin','signout'].includes(action)) fail(404,'Page not found.');
-  const origin = request.headers.get('Origin');
-  if (origin && origin !== url.origin) fail(403,'Open Fidle to continue.');
+  await limitRequests(env.DB,request,action === 'signout' ? 'guest' : action);
   const data = await requestData(request,4096);
   if (action === 'signout') {
     const result = await accountSession(request,env,action);
     return apiResponse(result,result.cookies);
   }
-  await limitAuth(env.DB,request,action);
   const input = credentials(data,action === 'signup');
+  if (action === 'signin') await limitRequests(env.DB,request,'username',input.id);
   const row = await env.DB.prepare("SELECT value FROM fidle_records WHERE kind = 'account' AND id = ?").bind(input.id).first();
   const account = row ? JSON.parse(row.value) : null;
   if (action === 'signin' && !checkPassword(input.password,account)) fail(401,'Username or password is incorrect.');
@@ -152,27 +200,50 @@ async function handleAccount(request,url,env) {
 
 async function handleApi(request, url, env) {
   const db = env.DB;
-  const token = tokenFrom(request);
+  const {token,accountCookie,legacyGuest} = tokenFrom(request);
   const method = request.method;
+  if (method !== 'POST' && method !== 'GET') fail(405,'Method not supported.');
+  const creation = ['/api/space','/api/community','/api/invite','/api/post'].includes(url.pathname);
+  const bucket = method === 'GET' ? 'browse' : creation ? 'create' : url.pathname === '/api/read' ? 'read' : 'write';
+  await limitRequests(db,request,bucket);
+  if (!token) await limitRequests(db,request,'guest');
   const data = method === 'POST' ? await requestData(request,url.pathname === '/api/profile' ? 250000 : 20000) : undefined;
+  const room = url.pathname === '/api/chat' ? (method === 'POST' ? data.room : url.searchParams.get('room')) : null;
+  if (url.pathname === '/api/chat' && (typeof room !== 'string' || room.length > 64)) fail(404,'Chat room not found.');
+  const cursor = room ? Number((method === 'POST' ? data.cursor : url.searchParams.get('after')) ?? 0) : 0;
+  if (!Number.isSafeInteger(cursor) || cursor < 0) fail(400,'Refresh the room to see its messages.');
+  let inviteToken;
+  if (method === 'POST' && url.pathname === '/api/accept-invite') {
+    if (typeof data.token !== 'string' || !/^[0-9a-f-]{36}$/.test(data.token)) fail(404,'Invalid invitation.');
+    inviteToken = data.token;
+  }
+  let guestLimited = !token;
   for (let attempt = 0; attempt < maxRetries; attempt++) {
-    const context = await readState(db,token);
+    const context = await readState(db,token,undefined,room,cursor,inviteToken);
     const service = createService(context.state);
-    const {user,session,signedIn} = service.authenticate(token);
-    if (method === 'POST' && token && session) fail(401,'Refresh the page to continue.');
+    const {user,session,signedIn,migrated} = service.authenticate(token,accountCookie,legacyGuest,context.previous.has('session/' + token));
+    if (session && !guestLimited && !migrated) {
+      await limitRequests(db,request,'guest');
+      guestLimited = true;
+    }
+    if (method === 'POST' && token && session && !migrated) fail(401,'Refresh the page to continue.');
     const result = service.dispatch(user,method,url,data);
     if (result.body?.user) accountBody(result.body,signedIn,env);
-    if (!session && !result.changed) return apiResponse(result);
+    if (!session && !result.changed && !context.previous.has('session/' + token)) return apiResponse(result);
     const [commit] = await writeState(db,context);
-    if (commit.meta.changes === 1) return apiResponse(result,session ? [
-      sessionCookie('__Host-fidle-account','',0),sessionCookie('fidle',session,31536000)
-    ] : []);
+    if (commit.meta.changes === 1) return apiResponse(result,session ? guestCookies(session) : []);
   }
   fail(503,'Fidle is busy. Please try again.');
 }
 
 async function serve(request, env) {
   const url = new URL(request.url);
+  if (request.method === 'POST' && url.pathname.startsWith('/api/')) {
+    const origin = request.headers.get('Origin');
+    if ((origin && origin !== url.origin) || request.headers.get('Sec-Fetch-Site') === 'cross-site') {
+      fail(403,'Open Fidle to continue.');
+    }
+  }
   if (url.pathname.startsWith('/api/auth/')) return handleAccount(request,url,env);
   if (url.pathname.startsWith('/api/')) return handleApi(request,url,env);
   if (url.pathname.startsWith('/auth/')) {
@@ -197,12 +268,20 @@ async function serve(request, env) {
 
 export default {
   async fetch(request,env) {
+    let response;
     try {
-      return await serve(request,env);
+      response = await serve(request,env);
     } catch (error) {
       const status = error.status || 500;
       if (status === 500) console.error(error.message);
-      return apiResponse({status,body:{error:error.status ? error.message : 'Something went wrong. Try again.'}});
+      response = apiResponse({status,body:{error:error.status ? error.message : 'Something went wrong. Try again.'}});
+      if (status === 429) response.headers.set('Retry-After','900');
     }
+    response.headers.set('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'");
+    response.headers.set('X-Frame-Options','DENY');
+    response.headers.set('Referrer-Policy','no-referrer');
+    response.headers.set('X-Content-Type-Options','nosniff');
+    if (new URL(request.url).protocol === 'https:') response.headers.set('Strict-Transport-Security','max-age=31536000');
+    return response;
   }
 };

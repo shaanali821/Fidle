@@ -1,4 +1,4 @@
-import {cp,mkdir,readdir,readFile,writeFile} from 'node:fs/promises';
+import {cp,mkdir,readdir,readFile,rm,writeFile} from 'node:fs/promises';
 import {extname,join} from 'node:path';
 import {build} from 'esbuild';
 
@@ -19,7 +19,7 @@ const assets = await publicAssets('public');
 await mkdir('dist/server',{recursive:true});
 await Promise.all([
   mkdir('dist/.openai',{recursive:true}).then(() => cp('.openai/hosting.json','dist/.openai/hosting.json')),
-  cp('drizzle','dist/drizzle',{recursive:true})
+  rm('dist/drizzle',{recursive:true,force:true}).then(() => cp('drizzle','dist/drizzle',{recursive:true}))
 ]);
 await build({
   entryPoints:['worker.mjs'], outfile:'dist/server/index.js', bundle:true, format:'esm', platform:'browser',

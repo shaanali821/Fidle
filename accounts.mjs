@@ -46,18 +46,32 @@ export function checkPassword(password,account) {
   return Boolean(account) && difference === 0;
 }
 
-export async function limitAuth(db,request,kind) {
+export async function sessionKey(token) {
+  const bytes = await crypto.subtle.digest('SHA-256',encoder.encode(token));
+  return 'sha256:' + encode(new Uint8Array(bytes));
+}
+
+const limits = {
+  signup:8, signin:30, username:12, oauth:30, guest:60, write:180, create:30, read:900, browse:1500
+};
+
+export async function limitRequests(db,request,kind,subject) {
   const now = Date.now();
   const address = request.headers.get('CF-Connecting-IP') || 'local';
-  const source = await crypto.subtle.digest('SHA-256',encoder.encode(address));
+  const source = await crypto.subtle.digest('SHA-256',encoder.encode(subject ?? address));
   const bucket = kind + ':' + encode(new Uint8Array(source));
   const row = await db.prepare(`INSERT INTO fidle_auth_limits (bucket,expires_at,attempts) VALUES (?,?,1)
     ON CONFLICT (bucket) DO UPDATE SET
       attempts = CASE WHEN expires_at <= ? THEN 1 ELSE attempts + 1 END,
       expires_at = CASE WHEN expires_at <= ? THEN excluded.expires_at ELSE expires_at END
     RETURNING attempts`).bind(bucket,now + 900000,now,now).first();
-  if (row.attempts > (kind === 'signup' ? 8 : 20)) fail(429,'Too many attempts. Try again in 15 minutes.');
+  if (row.attempts > limits[kind]) fail(429,'Too many attempts. Try again in 15 minutes.');
   if (row.attempts === 1 && Math.random() < 0.05) {
-    await db.prepare('DELETE FROM fidle_auth_limits WHERE expires_at < ?').bind(now).run();
+    await db.batch([
+      db.prepare('DELETE FROM fidle_auth_limits WHERE bucket IN (SELECT bucket FROM fidle_auth_limits WHERE expires_at < ? LIMIT 100)').bind(now),
+      db.prepare(`DELETE FROM fidle_records WHERE rowid IN (
+        SELECT rowid FROM fidle_records WHERE kind IN ('invite','session') AND json_extract(value,'$.expires') <= ? LIMIT 100
+      )`).bind(now)
+    ]);
   }
 }

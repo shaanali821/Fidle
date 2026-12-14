@@ -12,7 +12,9 @@ sqlite.exec('PRAGMA journal_mode = WAL');
 const initialized = sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fidle_revision'").get();
 if (!initialized) sqlite.exec(await readFile(new URL('./drizzle/0000_fidle.sql',import.meta.url),'utf8'));
 
-sqlite.exec(await readFile(new URL('./drizzle/0001_auth_limits.sql',import.meta.url),'utf8'));
+for (const filename of ['0001_auth_limits.sql','0002_chat_messages.sql']) {
+  sqlite.exec(await readFile(new URL('./drizzle/' + filename,import.meta.url),'utf8'));
+}
 
 class Statement {
   constructor(sql,parameters = []) {
@@ -55,15 +57,25 @@ const DB = {
 };
 
 const port = Number(process.env.PORT || 3000);
-createServer(async (incoming,outgoing) => {
+const server = createServer(async (incoming,outgoing) => {
   try {
     const method = incoming.method;
-    const options = {method,headers:incoming.headers};
+    const localPort = incoming.socket.localPort;
+    const host = 'localhost:' + localPort;
+    if (![host,'127.0.0.1:' + localPort,'[::1]:' + localPort].includes(incoming.headers.host) || !incoming.url.startsWith('/') || incoming.url.startsWith('//')) {
+      outgoing.writeHead(400);
+      return outgoing.end();
+    }
+    const options = {method,headers:{...incoming.headers,'cf-connecting-ip':incoming.socket.remoteAddress}};
     if (method === 'POST') {
       options.body = Readable.toWeb(incoming);
       options.duplex = 'half';
     }
-    const request = new Request(new URL(incoming.url,'http://localhost:' + port),options);
+    const request = new Request(new URL(incoming.url,'http://' + incoming.headers.host),options);
+    if (new URL(request.url).host !== incoming.headers.host) {
+      outgoing.writeHead(400);
+      return outgoing.end();
+    }
     const response = await worker.fetch(request,{...process.env,DB});
     const headers = Object.fromEntries(response.headers);
     const cookies = response.headers.getSetCookie();
@@ -77,4 +89,5 @@ createServer(async (incoming,outgoing) => {
     outgoing.writeHead(500,{'Content-Type':'text/plain'});
     outgoing.end('Something went wrong. Try again.');
   }
-}).listen(port,'0.0.0.0',() => console.log('Fidle is ready on port ' + port));
+});
+server.listen(port,'127.0.0.1',() => console.log('Fidle is ready on port ' + server.address().port));

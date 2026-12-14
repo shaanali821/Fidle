@@ -5,7 +5,8 @@
   "scripts": {
     "start": "node server.mjs",
     "build": "node build.mjs",
-    "prestart": "npm run build"
+    "prestart": "npm run build",
+    "test": "npm run build && node --test test/*.test.mjs"
   },
   "engines": {
     "node": ">=22"
