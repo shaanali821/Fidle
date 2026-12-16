@@ -10,7 +10,7 @@ android {
 
     defaultConfig {
         applicationId 'io.github.shaanali821.fidle'
-        minSdk 23
+        minSdk 24
         targetSdk 36
         versionCode 1
         versionName '0.1.0'
