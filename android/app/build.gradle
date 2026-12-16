@@ -29,7 +29,7 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix '.preview'
+            applicationIdSuffix(testKeystore.isPresent() ? '.preview' : '.dev')
             if (testKeystore.isPresent()) signingConfig signingConfigs.preview
         }
     }
