@@ -7,6 +7,8 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import java.util.List;
@@ -16,16 +18,25 @@ import com.google.androidbrowserhelper.trusted.TwaLauncher;
 
 public final class FidleLauncherActivity extends LauncherActivity {
     private static final String TAG = "FidleLauncher";
+    private final Handler mainThread = new Handler(Looper.getMainLooper());
+    private final Runnable showRecovery = this::showBrowserRecovery;
     private boolean recoveryShown;
 
     @Override
     protected void onCreate(Bundle state) {
         try {
             super.onCreate(state);
+            if (!isFinishing() && !recoveryShown) mainThread.postDelayed(showRecovery,5000);
         } catch (RuntimeException error) {
             Log.e(TAG, "Fidle launcher could not start", error);
             showBrowserRecovery();
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        mainThread.removeCallbacks(showRecovery);
+        super.onDestroy();
     }
 
     @Override
@@ -46,6 +57,7 @@ public final class FidleLauncherActivity extends LauncherActivity {
     private void showBrowserRecovery() {
         if (recoveryShown || isFinishing()) return;
         recoveryShown = true;
+        mainThread.removeCallbacks(showRecovery);
         Intent openFidle = browserIntent();
         AlertDialog.Builder dialog = new AlertDialog.Builder(this)
                 .setTitle(R.string.launch_problem)
