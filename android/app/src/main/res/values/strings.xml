@@ -3,4 +3,8 @@
     <string name="start_url" translatable="false">https://fidle-writing.shaanali8213.chatgpt.site/</string>
     <string name="asset_statements" translatable="false">[{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://fidle-writing.shaanali8213.chatgpt.site\"}}]</string>
     <color name="fidle_chrome">#F8F7FC</color>
+    <string name="launch_problem">Couldn’t open Fidle</string>
+    <string name="browser_required">Install or enable an up-to-date browser such as Chrome, then open Fidle again.</string>
+    <string name="browser_recovery">Fidle couldn’t start in its app window. You can open the same Fidle account and writing in your browser.</string>
+    <string name="open_in_browser">Open in browser</string>
 </resources>
