@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "io.github.shaanali821.fidle.preview",
+      "sha256_cert_fingerprints": [
+        "3E:EB:F5:82:25:A4:D7:E6:1F:41:51:FB:89:D1:DE:10:8F:93:58:16:D5:EA:42:17:7B:47:4D:00:53:B2:F2:79"
+      ]
+    }
+  }
+]

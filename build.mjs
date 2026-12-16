@@ -3,7 +3,7 @@ import {extname,join} from 'node:path';
 import {build} from 'esbuild';
 
 const types = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8',
-  '.jpg':'image/jpeg','.webp':'image/webp','.png':'image/png','.woff2':'font/woff2'};
+  '.json':'application/json; charset=utf-8','.jpg':'image/jpeg','.webp':'image/webp','.png':'image/png','.woff2':'font/woff2'};
 
 async function publicAssets(directory,subdirectory = '') {
   const assets = {};

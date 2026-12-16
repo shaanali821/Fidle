@@ -1,0 +1,40 @@
+plugins {
+    id 'com.android.application'
+}
+
+def testKeystore = providers.environmentVariable('FIDLE_ANDROID_KEYSTORE')
+
+android {
+    namespace 'io.github.shaanali821.fidle'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'io.github.shaanali821.fidle'
+        minSdk 23
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0'
+    }
+
+    if (testKeystore.isPresent()) {
+        signingConfigs {
+            preview {
+                storeFile file(testKeystore.get())
+                storePassword providers.environmentVariable('FIDLE_ANDROID_KEY_PASSWORD').get()
+                keyAlias 'fidle-preview'
+                keyPassword storePassword
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix '.preview'
+            if (testKeystore.isPresent()) signingConfig signingConfigs.preview
+        }
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+}
