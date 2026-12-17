@@ -28,7 +28,8 @@ public final class FidleLauncherActivity extends Activity {
     private String destination;
     private boolean loading;
     private ValueCallback<Uri[]> photoCallback;
-    private final Runnable timeout = () -> fail(R.string.launch_failed);
+    // A slow load can still succeed while the retry control is visible.
+    private final Runnable timeout = () -> showCover(R.string.launch_failed);
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -124,12 +125,18 @@ public final class FidleLauncherActivity extends Activity {
                 }
             }
 
+            private boolean critical(WebResourceRequest request) {
+                String path = request.getUrl().getPath();
+                return request.isForMainFrame() || (loading && path != null
+                        && path.matches("/(app|messages|connection)\\.js"));
+            }
+
             @Override public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError error) {
-                if (req.isForMainFrame() && page == view) fail(R.string.launch_failed);
+                if (page == view && critical(req)) fail(R.string.launch_failed);
             }
 
             @Override public void onReceivedHttpError(WebView view, WebResourceRequest req, WebResourceResponse error) {
-                if (req.isForMainFrame() && page == view) fail(R.string.launch_failed);
+                if (page == view && critical(req)) fail(R.string.launch_failed);
             }
 
             @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
@@ -142,15 +149,15 @@ public final class FidleLauncherActivity extends Activity {
 
             @Override public void onPageFinished(WebView view, String url) {
                 if (!loading || page != view || !trusted(Uri.parse(url))) return;
-                // Canceled navigations can finish while the next document is loading.
-                view.evaluateJavascript("document.getElementById('main') !== null && typeof render === 'function'", ok -> {
-                    if (!loading || view != page || !"true".equals(ok)) return;
-                    loading = false;
-                    root.removeCallbacks(timeout);
-                    view.clearHistory();
-                    cover.animate().alpha(0f).setDuration(200).withEndAction(() -> cover.setVisibility(View.GONE));
-                    view.requestFocus();
-                });
+                // Ignore callbacks from an aborted blank document. Do not wait for
+                // another JavaScript round trip on the critical first frame.
+                String title = view.getTitle();
+                if (title == null || !title.startsWith("Fidle")) return;
+                loading = false;
+                root.removeCallbacks(timeout);
+                view.clearHistory();
+                cover.animate().alpha(0f).setDuration(200).withEndAction(() -> cover.setVisibility(View.GONE));
+                view.requestFocus();
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
