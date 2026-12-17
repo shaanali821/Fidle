@@ -167,6 +167,32 @@ test('sessions, privacy, follower lists, messages, and request limits',async t =
   assert.equal(claimed.body.user.handle,'pages_writer7');
   assert.equal(claimed.body.user.needsUsername,false);
 
+  // Native sign-in returns a disposable code to the app. Its private cookie
+  // stays in the WebView throughout the system provider tab's lifetime.
+  const app = client(), otherApp = client();
+  await app.api('state');
+  await otherApp.api('state');
+  const appHeaders = {Origin:origin};
+  assert.equal((await app.api('android/oauth',{},{Origin:'https://elsewhere.example'})).status,403);
+  const appStart = await app.api('android/oauth',{},appHeaders);
+  assert.match(appStart.headers.get('set-cookie'),/fidle-proof=.*HttpOnly/);
+  const appLaunch = await fetch(origin+'/auth/google/start?pages='+appStart.body.ticket,{redirect:'manual'});
+  const appState = new URL(appLaunch.headers.get('location')).searchParams.get('state');
+  const appReturn = await fetch(origin+'/auth/google/return?state='+appState+'&code=local-test',{
+    headers:{cookie:appLaunch.headers.getSetCookie()[0].split(';')[0]},redirect:'manual'
+  });
+  const appUri = new URL(appReturn.headers.get('location'));
+  assert.equal(appUri.protocol,'io.github.shaanali821.fidle:');
+  assert.equal(appUri.host,'signin');
+  const payload = {code:appUri.pathname.slice(1)};
+  await otherApp.api('android/oauth',{},appHeaders);
+  assert.equal((await otherApp.api('android/exchange',payload,appHeaders)).status,401);
+  const appLogin = await app.api('android/exchange',payload,appHeaders);
+  assert.equal(appLogin.status,204);
+  assert.equal(appLogin.headers.get('X-Fidle-Session'),null);
+  assert.equal((await app.api('state')).body.user.id,pagesAccount.body.user.id);
+  assert.equal((await app.api('android/exchange',payload,appHeaders)).status,401);
+
   const peer = pagesAccount.body.user.id;
   const threadPath = 'messages?peer=' + peer;
   assert.equal((await visitor.api('messages')).status,401);

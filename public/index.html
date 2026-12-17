@@ -6,6 +6,8 @@
   <meta name="theme-color" content="#f8f7fc">
   <meta name="description" content="Fidle is a cozy corner of the internet for poems, little stories, and whatever’s on your mind.">
   <title>Fidle — A little space for big feelings</title>
+  <link rel="preload" href="./assets/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./assets/fraunces.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./style.css">
   <script defer src="./connection.js"></script>
   <script defer src="./messages.js"></script>
@@ -34,7 +36,9 @@
     <aside class="left" aria-label="Navigation">
       <nav id="navigation"></nav>
     </aside>
-    <main id="main" tabindex="-1"><p class="loading">Opening your feed…</p></main>
+    <main id="main" tabindex="-1"><div class="feed-loading" role="status" aria-label="Loading your feed">
+      <div></div><div></div><div></div>
+    </div></main>
     <aside id="discover" class="right" aria-label="Discover"></aside>
   </div>
   <dialog id="dialog" aria-labelledby="dialog-title"></dialog>

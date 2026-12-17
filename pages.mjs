@@ -12,12 +12,14 @@ export function pagesRequest(request) {
 const keyPattern = /^[A-Za-z0-9_-]{43}$/;
 const idPattern = /^[0-9a-f-]{36}$/;
 
-export async function beginPagesSignIn(request,env,token) {
+export async function beginPagesSignIn(request,env,token,androidVerifier) {
   await limitRequests(env.DB,request,'oauth');
-  const {challenge} = await requestData(request,1024);
+  const android = Boolean(androidVerifier);
+  const challenge = android ? (await sessionKey(androidVerifier)).slice('sha256:'.length)
+    : (await requestData(request,1024)).challenge;
   if (!token || typeof challenge !== 'string' || !keyPattern.test(challenge)) fail(400,'Open Fidle to continue.');
   const ticket = crypto.randomUUID();
-  const value = JSON.stringify({challenge,sessionRef:await sessionKey(token),expires:Date.now()+600000});
+  const value = JSON.stringify({challenge,android,sessionRef:await sessionKey(token),expires:Date.now()+600000});
   await env.DB.prepare("INSERT INTO fidle_records (kind,id,value) VALUES ('pages-start',?,?)").bind(await sessionKey(ticket),value).run();
   return {body:{ticket}};
 }
@@ -31,9 +33,11 @@ export async function pagesAttempt(db,ticket,consume = false) {
   return row ? JSON.parse(row.value) : null;
 }
 
-export async function finishPagesSignIn(request,env) {
+export async function finishPagesSignIn(request,env,androidVerifier) {
   await limitRequests(env.DB,request,'oauth');
-  const {code,verifier} = await requestData(request,1024);
+  const data = await requestData(request,1024);
+  const code = data.code;
+  const verifier = androidVerifier === undefined ? data.verifier : androidVerifier;
   if (typeof code !== 'string' || !idPattern.test(code) || typeof verifier !== 'string' || !keyPattern.test(verifier)) {
     fail(400,'Start Google sign-in again.');
   }

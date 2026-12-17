@@ -84,7 +84,17 @@ function renderNav(route) {
   let active = route.split('/')[0];
   if (active === 'invite') active = 'community';
   if (active === 'space') active = state.user.joined.includes(route.split('/')[1]) ? 'spaces' : 'explore';
-  nav.innerHTML = destinations.map(([label,id,glyph]) => navLink(label,'#'+id,icon(glyph),active)).join('');
+  if (!nav.childElementCount) {
+    nav.innerHTML = destinations.map(([label,id,glyph]) => navLink(label,'#'+id,icon(glyph),active)).join('');
+  } else {
+    for (const link of nav.children) {
+      if (link.hash === '#' + active) link.setAttribute('aria-current','page');
+      else link.removeAttribute('aria-current');
+    }
+  }
+  const inbox = document.querySelector('.mobile-inbox');
+  if (active === 'messages') inbox.setAttribute('aria-current','page');
+  else inbox.removeAttribute('aria-current');
 }
 
 function latestInSpace(space) {
@@ -269,6 +279,7 @@ function applyChat(panel, result, scroll = false) {
   const unread = result.messages.slice(Math.max(0,cursor-result.cursor));
   if (unread.length) {
     history.querySelector('.chat-log').insertAdjacentHTML('beforeend',unread.map(chatEntry).join(''));
+    if (cursor && (atBottom || scroll)) arrive(history.querySelector('.chat-log').lastElementChild);
     panel.dataset.cursor = String(result.cursor+result.messages.length);
   }
   const message = Number(panel.dataset.cursor) ? '' : 'No messages yet. Say hello!';
@@ -385,13 +396,13 @@ function authPage(signup) {
   const enabled = state.authProviders ?? {};
   const social = [['google','Google','G'],['facebook','Facebook','f']].map(([key,label,mark]) => {
     const content = '<span class="provider-mark ' + key + '" aria-hidden="true">' + mark + '</span>Continue with ' + label;
-    return enabled[key] ? (fidleConnection.pages ? action('Continue with ' + label,'provider',{id:key,className:'button outline'})
+    return enabled[key] ? ((fidleConnection.pages || fidleConnection.android) ? action('Continue with ' + label,'provider',{id:key,className:'button outline'})
       : '<a class="button outline" href="/auth/' + key + '/start">' + content + '</a>')
       : '<button class="button outline" type="button" disabled>' + content + '</button>';
   }).join('');
   const providerErrors = {unavailable:'That sign-in option is awaiting setup.',expired:'The sign-in request expired. Start again.',cancelled:'Sign-in was cancelled.',failed:'Fidle couldn’t finish signing you in. Please try again.',configuration:'This sign-in provider needs to be reconnected by the site owner.',provider:'Fidle couldn’t reach or verify your sign-in provider. Please try again.',handoff:'The sign-in session couldn’t return to Fidle. Start again in this tab.'};
   const errorKey = new URLSearchParams(location.search).get('auth');
-  const message = Object.hasOwn(providerErrors,errorKey) ? '<p class="form-error" role="alert">' + providerErrors[errorKey] + '</p>' : '';
+  const message = Object.prototype.hasOwnProperty.call(providerErrors,errorKey) ? '<p class="form-error" role="alert">' + providerErrors[errorKey] + '</p>' : '';
   return '<section class="panel auth-card"><h1 class="section-title">' + heading + '</h1>'
     + (signup ? '<p class="auth-intro">Keep your writing spaces, profile, and posts with you when you sign in elsewhere.</p>' : '')
     + message + form(signup ? 'auth/signup' : 'auth/signin',fields,signup ? 'Create account' : 'Sign in')
@@ -413,10 +424,20 @@ function searchPage() {
     + (posts.length ? postList(posts) : spaces.length || writers.length ? '' : empty('No matches','Try another word or name.'));
 }
 
+// Animate actual navigation, never background refreshes or search keystrokes.
+function arrive(element,frames = [{opacity:.58,transform:'translateY(7px)'},{opacity:1,transform:'none'}]) {
+  if (!element?.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  element.animate(frames,{duration:230,easing:'cubic-bezier(.2,.8,.25,1)'});
+}
+
 function render() {
   if (!state) return;
   const route = locationRoute();
   const [page,id,channel] = route.split('/');
+  if (main.dataset.route !== route) {
+    main.dataset.route = route;
+    arrive(main);
+  }
   const needsUsername = state.user.needsUsername;
   if (needsUsername && !main.querySelector('[data-form="auth/username"]')) {
     if (dialog.open) dialog.close();
@@ -462,7 +483,7 @@ function render() {
   else if (space) main.innerHTML = spacePage(space);
   else if (page === 'profile') main.innerHTML = writerPage(state.user);
   else if (page === 'signup' || page === 'signin') main.innerHTML = authPage(page === 'signup');
-  else if (page === 'writer' && Object.hasOwn(state.writers,id)) main.innerHTML = writerPage(state.writers[id]);
+  else if (page === 'writer' && Object.prototype.hasOwnProperty.call(state.writers,id)) main.innerHTML = writerPage(state.writers[id]);
   else if (page === 'post' && state.posts.some(post => post.id === id)) main.innerHTML = renderPost(state.posts.find(post => post.id === id));
   else main.innerHTML = empty('Page not found','You can find more writing on the home feed.');
 }
@@ -475,7 +496,7 @@ function openDialog(title, content, description = '') {
 }
 
 async function showConnections(id,kind) {
-  const writer = Object.hasOwn(state.writers,id) && state.writers[id];
+  const writer = Object.prototype.hasOwnProperty.call(state.writers,id) && state.writers[id];
   if (!writer) return;
   const heading = kind === 'followers' ? 'Followers' : 'Following';
   openDialog(heading,'<div class="connections-list"><p class="direct-status" role="status">Loading writers…</p></div>','@' + writer.handle);
@@ -609,7 +630,11 @@ async function refresh() {
   if (!response.ok) throw new Error('Fidle couldn’t load. Try refreshing the page.');
   const snapshot = await response.json();
   if (start !== revision || mutating) return;
+  const initial = !state;
   state = snapshot;
+  // Keep the active form and its cursor intact when a background fetch finishes.
+  if (!initial && !state.user.needsUsername && main.contains(document.activeElement)
+      && document.activeElement.matches('input,textarea,select') && main.dataset.route === locationRoute()) return;
   render();
 }
 
@@ -693,8 +718,9 @@ document.addEventListener('click',async event => {
     }
     else if (name === 'tab') {
       tab = id;
-      if (tab === 'For you' && forYouSort === 'Recommended') await refresh();
-      else render();
+      render();
+      arrive(main.querySelector('.post,.empty'));
+      if (tab === 'For you' && forYouSort === 'Recommended') refresh().catch(() => {});
       main.querySelector('.tab[aria-pressed="true"]')?.focus();
     }
     else if (name === 'writer') location.hash = 'writer/' + id;
@@ -708,7 +734,11 @@ document.addEventListener('click',async event => {
       } else openDialog('Share this post','<div class="dialog-form"><label>Post link<input readonly value="' + escape(link.href) + '"></label></div>');
     } else if (['like','save','join','follow'].includes(name)) {
       await mutate(name,{id});
-      Array.from(document.querySelectorAll('button[data-action="' + name + '"]')).find(item => item.dataset.id === id)?.focus({preventScroll:true});
+      const updated = Array.from(document.querySelectorAll('button[data-action="' + name + '"]')).find(item => item.dataset.id === id);
+      updated?.focus({preventScroll:true});
+      if (updated?.getAttribute('aria-pressed') === 'true') {
+        arrive(updated.querySelector('svg'),[{transform:'scale(.8)'},{transform:'scale(1.23)',offset:.52},{transform:'scale(1)'}]);
+      }
       if (name === 'follow' && button.closest('.connections-list')) {
         const row = button.closest('.writer-item');
         row.outerHTML = writerRow(state.writers[id]);
@@ -739,7 +769,8 @@ document.addEventListener('submit',async event => {
   event.preventDefault();
   const name = target.dataset.form;
   const fields = new FormData(target);
-  const data = Object.fromEntries(fields);
+  const data = Object.create(null);
+  fields.forEach((value,key) => {data[key] = value;});
   if (name === 'post') data.spaceIds = fields.getAll('spaceIds');
   const submit = target.querySelector('[type=submit]');
   if (submit.disabled) return;
@@ -831,4 +862,17 @@ document.addEventListener('visibilitychange',() => {
 });
 setInterval(pollChat,2000);
 setInterval(directMessages.poll,3500);
-fidleConnection.resume().then(refresh).catch(error => {main.innerHTML = empty('Fidle couldn’t load',error.message);});
+async function connect() {
+  try {
+    await fidleConnection.resume();
+    await refresh();
+  } catch {
+    main.innerHTML = '<section class="empty"><h2>Couldn’t reach Fidle</h2><p>Check your connection and try again.</p>'
+      + '<button class="button primary" id="retry">Try again</button></section>';
+    main.querySelector('#retry').onclick = event => {
+      event.currentTarget.disabled = true;
+      connect();
+    };
+  }
+}
+connect();

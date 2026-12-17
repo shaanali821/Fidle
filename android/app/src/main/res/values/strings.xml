@@ -3,9 +3,15 @@
     <string name="start_url" translatable="false">https://fidle-writing.shaanali8213.chatgpt.site/</string>
     <string name="asset_statements" translatable="false">[{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://fidle-writing.shaanali8213.chatgpt.site\"}}]</string>
     <color name="fidle_chrome">#F8F7FC</color>
-    <string name="launch_opening">Opening Fidle…</string>
+    <string name="wordmark" translatable="false">fidle.</string>
     <string name="launch_retry">Try again</string>
-    <string name="browser_required">Install or enable an up-to-date browser such as Chrome, then open Fidle again.</string>
-    <string name="browser_recovery">You can try again or open your Fidle account in the browser.</string>
-    <string name="open_in_browser">Open in browser</string>
+    <string name="launch_failed">Couldn’t reach Fidle. Check your connection and try again.</string>
+    <string name="webview_required">Update or enable Android System WebView to open Fidle.</string>
+    <string name="signin_failed">Couldn’t open secure sign-in. Check that you have a browser enabled.</string>
+    <style name="FidleTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/fidle_chrome</item>
+        <item name="android:statusBarColor">@color/fidle_chrome</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">#6845B9</item>
+    </style>
 </resources>

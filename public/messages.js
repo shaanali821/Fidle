@@ -3,7 +3,7 @@ const directMessages = (() => {
   const timeLabel = new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit'});
 
   function writer(id) {
-    return Object.hasOwn(state.writers,id) ? state.writers[id] : null;
+    return Object.prototype.hasOwnProperty.call(state.writers,id) ? state.writers[id] : null;
   }
 
   function render(peer) {
@@ -104,7 +104,9 @@ const directMessages = (() => {
       fragment.innerHTML = bubble(message);
       const latest = Number(log.lastElementChild?.dataset.message);
       const next = latest > message.id ? Array.from(log.children).find(element => Number(element.dataset.message) > message.id) : null;
+      const entry = fragment.content.firstElementChild;
       log.insertBefore(fragment.content,next ?? null);
+      if (current.initialized && !earlier && !next && (scroll || atBottom)) arrive(entry);
     }
     pane.querySelector('.direct-status').textContent = current.ids.size ? '' : 'Say hello to start the conversation.';
     if (earlier) pane.scrollTop += pane.scrollHeight - previousHeight;
@@ -122,7 +124,7 @@ const directMessages = (() => {
       else if (current.initialized) params.after = current.cursor || 0;
       const result = await api(params);
       if (!current.root.isConnected) return;
-      if (!earlier) current.cursor = result.messages.at(-1)?.id ?? current.cursor;
+      if (!earlier) current.cursor = result.messages[result.messages.length-1]?.id ?? current.cursor;
       showEntries(current,result.messages,{earlier,scroll:!current.initialized});
       if (earlier || !current.initialized) older.hidden = !result.more;
       current.initialized = true;
@@ -140,6 +142,14 @@ const directMessages = (() => {
     loadThread(view);
   }
 
+  function messageId() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    return Array.from(bytes,(byte,i) => ([4,6,8,10].includes(i) ? '-' : '') + byte.toString(16).padStart(2,'0')).join('');
+  }
+
   async function send(form) {
     const current = view;
     const input = form.elements.text;
@@ -149,7 +159,7 @@ const directMessages = (() => {
     if (!text || button.disabled || !current?.root.contains(form)) return;
     if (text !== form.dataset.lastText) {
       form.dataset.lastText = text;
-      form.dataset.clientId = crypto.randomUUID();
+      form.dataset.clientId = messageId();
     }
     button.disabled = true;
     error.textContent = '';

@@ -56,7 +56,7 @@ function getAttempt(request,url) {
   }
 }
 
-async function start(url,provider,config,ticket) {
+async function start(url,provider,config,ticket,android) {
   const state = randomKey();
   const verifier = randomKey();
   const destination = new URL(config.authorize);
@@ -69,7 +69,7 @@ async function start(url,provider,config,ticket) {
     destination.searchParams.set('code_challenge',encode(new Uint8Array(challenge)));
     destination.searchParams.set('code_challenge_method','S256');
   }
-  const cookie = encodeURIComponent(JSON.stringify({state,verifier,provider,ticket,expires:Date.now()+600000}));
+  const cookie = encodeURIComponent(JSON.stringify({state,verifier,provider,ticket,android,expires:Date.now()+600000}));
   return redirect(destination.href,[attemptCookie(cookie,600)]);
 }
 
@@ -134,12 +134,14 @@ export async function handleOAuth(request,url,env,complete) {
     const ticket = url.searchParams.get('pages');
     if (!config) return redirect(ticket ? pagesDestination('?auth=unavailable#signin') : '/?auth=unavailable#signin');
     await limitRequests(env.DB,request,'oauth');
-    if (ticket && !await pagesAttempt(env.DB,ticket)) return redirect(pagesDestination('?auth=expired#signin'));
-    return start(url,provider,config,ticket);
+    const pending = ticket && await pagesAttempt(env.DB,ticket);
+    if (ticket && !pending) return redirect(pagesDestination('?auth=expired#signin'));
+    return start(url,provider,config,ticket,pending?.android);
   }
   const attempt = getAttempt(request,url);
   const clear = attemptCookie('',0);
-  const home = path => attempt?.ticket ? pagesDestination(path.slice(1)) : path;
+  const home = path => attempt?.android ? 'io.github.shaanali821.fidle://signin' + path
+    : attempt?.ticket ? pagesDestination(path.slice(1)) : path;
   if (!config) return redirect(home('/?auth=unavailable#signin'),[clear]);
   if (!attempt || attempt.provider !== provider || !Number.isSafeInteger(attempt.expires) || attempt.expires <= Date.now() || attempt.state !== url.searchParams.get('state')) {
     return redirect(home('/?auth=expired#signin'),[clear]);
@@ -150,6 +152,7 @@ export async function handleOAuth(request,url,env,complete) {
     if (attempt.ticket && !pages) return redirect(home('/?auth=expired#signin'),[clear]);
     const identity = await providerIdentity(provider,config,url,attempt);
     const result = await complete(identity,pages);
+    if (pages?.android) return redirect('io.github.shaanali821.fidle://signin/' + result.code,[clear]);
     if (pages) return redirect(pagesDestination('#signin/' + result.code),[clear]);
     return redirect('/#profile',[clear,...result.cookies]);
   } catch (error) {

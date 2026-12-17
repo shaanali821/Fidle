@@ -1,6 +1,7 @@
 const fidleConnection = (() => {
   const pages = location.origin === 'https://shaanali821.github.io' && /^\/Fidle(?:\/(?:index\.html)?)?$/.test(location.pathname);
   const origin = pages ? 'https://fidle-writing.shaanali8213.chatgpt.site' : location.origin;
+  const android = !pages && /\bFidleAndroid\//.test(navigator.userAgent);
   const sessionKey = 'fidle.pages.session';
   const verifierKey = 'fidle.pages.signin';
 
@@ -24,6 +25,13 @@ const fidleConnection = (() => {
   }
 
   async function signIn(provider) {
+    if (android) {
+      const response = await post('/api/android/oauth',{});
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      location.assign('/auth/'+provider+'/start?'+new URLSearchParams({pages:data.ticket}));
+      return;
+    }
     const verifier = encode(crypto.getRandomValues(new Uint8Array(32)));
     const challenge = encode(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))));
     const response = await post('/api/pages/oauth',{challenge});
@@ -34,15 +42,15 @@ const fidleConnection = (() => {
   }
 
   async function resume() {
-    if (!pages) return;
+    if (!pages && !android) return;
     const code = location.hash.match(/^#signin\/([0-9a-f-]{36})$/)?.[1];
     if (!code) return;
     const verifier = sessionStorage.getItem(verifierKey);
     try {
-      if (!verifier) throw new Error('Missing sign-in attempt');
-      const response = await post('/api/pages/exchange',{code,verifier});
+      if (!android && !verifier) throw new Error('Missing sign-in attempt');
+      const response = android ? await post('/api/android/exchange',{code}) : await post('/api/pages/exchange',{code,verifier});
       if (!response.ok) throw new Error('Could not finish sign-in');
-      history.replaceState(null,'','#profile');
+      history.replaceState(null,'',location.pathname+'#profile');
     } catch {
       history.replaceState(null,'','?auth=handoff#signin');
     } finally {
@@ -50,5 +58,5 @@ const fidleConnection = (() => {
     }
   }
 
-  return {pages,origin,request,signIn,resume};
+  return {pages,android,origin,request,signIn,resume};
 })();

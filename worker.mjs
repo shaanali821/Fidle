@@ -1,5 +1,5 @@
 import {createService,fail,initialState,requestData,reservedUsername} from './fidle.mjs';
-import {checkPassword,createPassword,credentials,limitRequests,sessionKey,usernameInput} from './accounts.mjs';
+import {randomKey,checkPassword,createPassword,credentials,limitRequests,sessionKey,usernameInput} from './accounts.mjs';
 import {handleOAuth,providers} from './oauth.mjs';
 import {beginPagesSignIn,finishPagesSignIn,pagesOrigin,pagesRequest,sessionHeader} from './pages.mjs';
 import {handleMessages} from './messages.mjs';
@@ -306,6 +306,25 @@ async function serve(request, env) {
     const origin = request.headers.get('Origin');
     if ((origin && origin !== url.origin) || request.headers.get('Sec-Fetch-Site') === 'cross-site') {
       fail(403,'Open Fidle to continue.');
+    }
+  }
+  // The system sign-in tab and the app have separate cookie jars. Only the
+  // originating app holds this proof. A callback link alone cannot sign in.
+  if (!fromPages && request.method === 'POST' && url.pathname.startsWith('/api/android/')) {
+    if (request.headers.get('Origin') !== url.origin) fail(403,'Open Fidle to continue.');
+    if (url.pathname === '/api/android/oauth') {
+      const verifier = randomKey();
+      const result = await beginPagesSignIn(request,env,tokenFrom(request).token,verifier);
+      return apiResponse(result,[sessionCookie('__Host-fidle-proof',verifier,600)]);
+    }
+    if (url.pathname === '/api/android/exchange') {
+      const local = url.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(url.hostname);
+      const proof = local ? 'fidle-proof' : '__Host-fidle-proof';
+      const verifier = (request.headers.get('cookie') || '').match(new RegExp('(?:^|;\\s*)' + proof + '=([A-Za-z0-9_-]{43})(?:;|$)'))?.[1];
+      if (!verifier) fail(401,'Sign in again on this device.');
+      const token = await finishPagesSignIn(request,env,verifier);
+      return apiResponse({status:204},[sessionCookie('__Host-fidle-proof','',0),sessionCookie('__Host-fidle-guest','',0),
+        sessionCookie('fidle','',0),sessionCookie('__Host-fidle-account',token,2592000)]);
     }
   }
   if (url.pathname === '/api/messages') return apiResponse(await handleMessages(request,url,env,tokenFrom(request)));

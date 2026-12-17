@@ -630,3 +630,123 @@ button.profile-stat:hover { border-color: #dfd2f3; color: var(--purple-dark); ba
     min-height: 215px;
   }
 }
+
+/* A little more space around the writing and a consistent ink palette. */
+:root {
+  --ink: #261c3b;
+  --purple: #6940bb;
+  --purple-dark: #543099;
+  --surface-shadow: 0 2px 4px #32124d04, 0 9px 26px #43227709;
+}
+body {
+  background: radial-gradient(ellipse at 10% 0, #eee7ff, transparent 36rem),
+              radial-gradient(ellipse at 96% 8rem, #ffeaf2, transparent 29rem), #f8f7fc;
+  background-repeat: no-repeat;
+  background-size: 100% 60rem;
+}
+.topbar { background: #fefcffef; border-color: #e7deefbf; }
+.brand-icon, .primary, .mobile-inbox[aria-current] {
+  color: white;
+  background: linear-gradient(125deg,#7950cc,#6034b0 72%);
+  box-shadow: inset 0 1px 0 #ffffff45, 0 4px 10px #5a2a9d20;
+}
+.brand-icon, .search, .quick-compose button, .direct-compose textarea, .nav-link svg {
+  transition: border-color .2s, box-shadow .2s, transform .22s cubic-bezier(.2,.8,.25,1);
+}
+.search, .button, .nav-link, .quick-compose button { border-radius: 13px; }
+.search:focus-within, .direct-compose textarea:focus {
+  background-color: white;
+  border-color: #9e7cd7;
+  box-shadow: 0 0 0 4px #7454ae15;
+}
+.hero { background: linear-gradient(138deg, #f1e7ff, #eee4fa 55%); }
+.hero-art { top: 0; bottom: 0; right: 0; }
+.hero-content h1 { text-wrap: balance; }
+.hero h1 em { color: #6a40b0; }
+.feed-head { padding-block: 18px 14px; }
+.feed-head .tabs { gap: 4px; background: #eae3f4; border-radius: 13px; padding: 3px; }
+.feed-head .tab { padding: 7px 14px; border-radius: 10px; font-size: .875rem; }
+.feed-head .tab[aria-pressed=true] { background: white; box-shadow: 0 1px 4px #4522641a; }
+.feed-head .tab::after { display: none; }
+.sort { max-width: 145px; border-radius: 11px; padding: 8px 10px; }
+.post { margin-bottom: 16px; border-radius: 19px; }
+.post-head { margin-bottom: 17px; }
+.post-title { margin-bottom: 10px; }
+.post-copy.poetry { font-size: 1.075rem; line-height: 1.68; }
+.post-content { padding-bottom: 19px; }
+.post-actions { padding-block: 6px; gap: clamp(8px,1.4vw,22px); }
+.post-actions button { min-height: 38px; min-width: 35px; justify-content: center; border-radius: 10px; font-size: .8125rem; }
+.post-actions button svg { width: 19px; height: 19px; }
+.post-actions [data-action=like][aria-pressed=true] { color: #b53160; background: #fff0f5; }
+.post-actions [data-action=like][aria-pressed=true] svg { fill: #da4379; stroke: #da4379; }
+.post-actions .bookmark[aria-pressed=true] svg { fill: #7751c0; stroke: #7751c0; }
+.prompt, .featured-poem { background: linear-gradient(125deg,#f1e6ff 8%,#fcebf3); }
+.direct-bubble.own { color: white; background: #6741b3; border-color: #6741b3; }
+.direct-bubble.own time { color: #eae1ff; }
+.direct-compose textarea { transition: box-shadow .18s, border-color .18s; }
+.feed-loading { display: grid; gap: 16px; }
+.feed-loading div { height: 220px; border-radius: 20px; background: #eee9f6; }
+.feed-loading div:nth-child(2) { height: 64px; background: #f3eff9; }
+@media (hover:hover) {
+  .brand:hover .brand-icon { transform: rotate(5deg) translateY(-2px); }
+  .primary:hover { transform: translateY(-1px); box-shadow: 0 5px 14px #5326a332; }
+  .quick-compose button:hover { box-shadow: 0 0 0 3px #7454ae0e; }
+}
+@media (max-width:650px) {
+  .top-inner { min-height: 100px; padding: 9px 14px; }
+  .write-top { min-width: 40px; height: 40px; }
+  .write-top span:last-child { display: none; }
+  .write-top svg { width: 21px; height: 21px; }
+  .search { height: 39px; font-size: 1rem; }
+  .search kbd { display: none; }
+  .left { border-radius: 20px 20px 0 0; box-shadow: 0 -5px 26px #3b1e5809; }
+  .left .nav-link { font-size: .72rem; border-radius: 14px; }
+  .left .nav-link svg { width: 20px; height: 20px; }
+  .left .nav-link[aria-current] { background: #efe8fc; color: #5a30aa; }
+  .left .nav-link[aria-current] svg { transform: translateY(-1px); stroke-width: 2; }
+  .left .nav-link:active svg, .post-actions button:active svg { transform: scale(.88); }
+  .hero p { font-size: .84rem; line-height: 1.45; }
+  .hero .button { padding: 8px 12px; font-size: .875rem; }
+  .feed-head .tab { padding: 7px 10px; }
+  .feed-head .sort { font-size: .8125rem; max-width: 42%; padding-inline: 6px; }
+  .post { padding: 16px 16px 0; }
+  .post-actions { justify-content: space-between; gap: 4px; }
+  .post-actions .bookmark { margin-left: 0; }
+  .post-actions button { min-height: 41px; }
+  .post-copy { line-height: 1.65; }
+  .dialog-form input, .dialog-form textarea, .chat-compose input { font-size: 1rem; }
+  dialog { border-radius: 23px; padding: 19px; }
+}
+@media (max-width:360px) {
+  .feed-head .tab { padding-inline: 7px; font-size: .8rem; }
+  .post-actions button { font-size: .75rem; gap: 3px; min-width: 29px; }
+  .post-actions button svg { width: 17px; height: 17px; }
+}
+@keyframes surface-in {
+  from { opacity: 0; transform: translateY(13px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes breathing { from { opacity: .47; } to { opacity: .93; } }
+@media (prefers-reduced-motion:no-preference) {
+  dialog[open], .toast:not([hidden]) { animation: surface-in 220ms cubic-bezier(.2,.8,.25,1); }
+  dialog[open]::backdrop { animation: fade-in .18s ease-out; }
+  .feed-loading { animation: breathing .85s ease-in-out infinite alternate; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .brand-icon, .search, .quick-compose button, .direct-compose textarea, .nav-link svg { transition: none; }
+}
+
+/* Keep core controls usable on devices with an older System WebView. */
+@supports not (width: clamp(1px,2px,3px)) {
+  .hero h1 { font: 650 34px/1.05 var(--serif); }
+  .profile-name h1 { font: 650 28px/1.1 var(--serif); }
+  dialog { width: calc(100% - 30px); max-width: 540px; }
+  .direct-messages { height: 60vh; }
+  .direct-bubble { max-width: 82%; }
+  .chat-history { height: 42vh; }
+  .top-actions > * + *, .post-head > * + *, .brand + .search > * + * { margin-left: 7px; }
+  .dialog-form > * + *, .direct-log > * + * { margin-top: 9px; }
+  .hero-art::after { top: 0; left: 0; right: 0; bottom: 0; }
+  .left { bottom: 0; left: 0; right: 0; }
+}
