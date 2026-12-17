@@ -60,7 +60,7 @@ export async function sessionKey(token) {
 }
 
 const limits = {
-  signup:8, signin:30, username:12, oauth:30, guest:60, write:180, create:30, read:900, browse:1500
+  signup:8, signin:30, username:12, oauth:30, guest:60, write:180, dm:90, create:30, read:900, browse:1500
 };
 
 export async function limitRequests(db,request,kind,subject) {

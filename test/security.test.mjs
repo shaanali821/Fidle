@@ -9,7 +9,7 @@ import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {DatabaseSync} from 'node:sqlite';
 
-test('sessions, community privacy, invitations, chat upgrades and request limits',async t => {
+test('sessions, privacy, follower lists, messages, and request limits',async t => {
   const dir = await mkdtemp(join(tmpdir(),'fidle-test-'));
   const providerStub = `
     const fetchProvider = globalThis.fetch;
@@ -166,6 +166,52 @@ test('sessions, community privacy, invitations, chat upgrades and request limits
   assert.equal(claimed.status,200);
   assert.equal(claimed.body.user.handle,'pages_writer7');
   assert.equal(claimed.body.user.needsUsername,false);
+
+  const peer = pagesAccount.body.user.id;
+  const threadPath = 'messages?peer=' + peer;
+  assert.equal((await visitor.api('messages')).status,401);
+  assert.equal((await owner.api('messages',{peer:originalId,text:'me',clientId:crypto.randomUUID()})).status,404);
+  const message = {peer,text:'A private note from the website',clientId:crypto.randomUUID()};
+  const firstSend = await owner.api('messages',message);
+  assert.equal(firstSend.status,200);
+  const firstMessage = firstSend.body.message;
+  assert.equal(firstMessage.senderId,originalId);
+  assert.equal(firstMessage.recipientId,peer);
+  assert.equal((await owner.api('messages',message)).body.message.id,firstMessage.id);
+  assert.equal((await owner.api('messages',{...message,text:'different'})).status,409);
+  assert.equal((await browser.api('messages?peer='+originalId,undefined,accountHeaders)).body.messages[0].text,message.text);
+  assert.equal((await browser.api('messages',undefined,accountHeaders)).body.threads[0].peer,originalId);
+  assert.equal((await browser.api('messages',{peer:originalId,text:'Reply from Pages',clientId:crypto.randomUUID()},accountHeaders)).status,200);
+  const incoming = await owner.api(threadPath+'&after='+firstMessage.id);
+  assert.deepEqual(incoming.body.messages.map(item=>item.text),['Reply from Pages']);
+  assert.equal((await owner.api(threadPath+'&before='+incoming.body.messages[0].id)).body.messages[0].id,firstMessage.id);
+  assert.equal((await owner.api(threadPath+'&after=-1')).status,400);
+  assert.equal((await owner.api('messages',message,{Origin:'https://untrusted.example'})).status,403);
+  const third = client();
+  const thirdSignup = await third.api('auth/signup',{name:'Another writer',username:'third_writer',password});
+  assert.equal(thirdSignup.status,200);
+  assert.deepEqual((await third.api(threadPath)).body.messages,[]);
+  assert.deepEqual((await third.api('messages')).body.threads,[]);
+  assert.ok(!JSON.stringify((await third.api('state')).body).includes(message.text));
+  assert.ok(!JSON.stringify((await owner.api('state')).body).includes(message.text));
+
+  const addExample = db.prepare('INSERT INTO fidle_direct_messages(sender_id,recipient_id,text,sent_at,client_id) VALUES (?,?,?,?,?)');
+  for (let index = 0; index < 51; index++) addExample.run(originalId,peer,'Message '+index,Date.now()+index,crypto.randomUUID());
+  const latest = (await owner.api(threadPath)).body;
+  assert.equal(latest.messages.length,50);
+  assert.equal(latest.more,true);
+  assert.equal(latest.messages.at(-1).text,'Message 50');
+  const older = (await owner.api(threadPath+'&before='+latest.messages[0].id)).body;
+  assert.equal(older.more,false);
+  assert.equal(older.messages.length,3);
+  assert.equal(older.messages[0].id,firstMessage.id);
+
+  const following = await owner.api('follow',{id:peer});
+  assert.equal(following.body.writers[peer].followers,1);
+  assert.deepEqual((await owner.api('connections?id='+originalId)).body.following,[peer]);
+  assert.deepEqual((await browser.api('connections?id='+peer,undefined,accountHeaders)).body.followers,[originalId]);
+  await owner.api('follow',{id:peer});
+  assert.deepEqual((await third.api('connections?id='+peer)).body.followers,[]);
   assert.equal((await visitor.api('auth/signin',{username:'pages_writer7',password})).status,401);
   assert.equal((await visitor.api('auth/signup',{name:'Another writer',username:'PAGES_WRITER7',password})).status,409);
   assert.equal((await browser.api('chat?room='+community,undefined,accountHeaders)).status,404);

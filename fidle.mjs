@@ -45,7 +45,7 @@ export function createService(state) {
     const {id, name, handle, avatar, bio = '', poemTitle = '', poem = '', photoVersion} = user;
     const photoUrl = photoVersion ? '/profile-photos/' + id + '/' + photoVersion + '.jpg' : undefined;
     const username = state.usernames.get(id);
-    return {id, name, handle:username ?? handle, avatar, bio, poemTitle, poem, photoUrl};
+    return {id, name, handle:username ?? handle, canMessage:Boolean(username), avatar, bio, poemTitle, poem, photoUrl};
   }
 
   function memberCommunity(user, id) {
@@ -242,6 +242,13 @@ export function createService(state) {
   function dispatch(user, method, url, data) {
     const action = url.pathname.slice(5);
     if (method === 'GET' && action === 'state') return {body:snapshot(user)};
+    if (method === 'GET' && action === 'connections') {
+      const id = url.searchParams.get('id');
+      const writer = Object.hasOwn(state.users,id) ? state.users[id] : seed.writers.find(person => person.id === id);
+      if (!writer) fail(404,'Writer not found.');
+      const followers = Object.values(state.users).filter(person => person.following.includes(id)).map(person => person.id);
+      return {body:{followers,following:writer.following ?? []}};
+    }
     if (method === 'GET' && action === 'chat') return {body:chatMessages(user,url.searchParams.get('room'),url.searchParams.get('after'))};
     if (method !== 'POST') fail(404,'Page not found.');
     if (action === 'read') {

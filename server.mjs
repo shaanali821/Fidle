@@ -12,7 +12,7 @@ sqlite.exec('PRAGMA journal_mode = WAL');
 const initialized = sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'fidle_revision'").get();
 if (!initialized) sqlite.exec(await readFile(new URL('./drizzle/0000_fidle.sql',import.meta.url),'utf8'));
 
-for (const filename of ['0001_auth_limits.sql','0002_chat_messages.sql','0003_pages_signin.sql']) {
+for (const filename of ['0001_auth_limits.sql','0002_chat_messages.sql','0003_pages_signin.sql','0004_direct_messages.sql']) {
   sqlite.exec(await readFile(new URL('./drizzle/' + filename,import.meta.url),'utf8'));
 }
 
@@ -28,6 +28,10 @@ class Statement {
 
   first() {
     return sqlite.prepare(this.sql).get(...this.parameters) ?? null;
+  }
+
+  all() {
+    return {results:sqlite.prepare(this.sql).all(...this.parameters)};
   }
 
   run() {

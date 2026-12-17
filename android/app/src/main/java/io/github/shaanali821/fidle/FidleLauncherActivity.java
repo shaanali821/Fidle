@@ -1,7 +1,7 @@
 package io.github.shaanali821.fidle;
 
-import android.app.AlertDialog;
-import android.content.ActivityNotFoundException;
+import android.app.Activity;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -9,105 +9,148 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Log;
+import android.view.View;
+import android.widget.TextView;
 
+import androidx.browser.customtabs.CustomTabsClient;
+import androidx.browser.customtabs.CustomTabsServiceConnection;
+import androidx.browser.customtabs.CustomTabsSession;
+import androidx.browser.trusted.TrustedWebActivityIntentBuilder;
+
+import java.util.ArrayList;
 import java.util.List;
 
-import com.google.androidbrowserhelper.trusted.LauncherActivity;
-import com.google.androidbrowserhelper.trusted.TwaLauncher;
-
-public final class FidleLauncherActivity extends LauncherActivity {
-    private static final String TAG = "FidleLauncher";
-    private final Handler mainThread = new Handler(Looper.getMainLooper());
-    private final Runnable showRecovery = this::showBrowserRecovery;
-    private boolean recoveryShown;
+public final class FidleLauncherActivity extends Activity {
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable browserTimeout = this::showRecovery;
+    private CustomTabsServiceConnection connection;
+    private Uri launchUrl;
+    private boolean handedOff;
+    private boolean connecting;
 
     @Override
     protected void onCreate(Bundle state) {
-        try {
-            super.onCreate(state);
-            if (!isFinishing() && !recoveryShown) mainThread.postDelayed(showRecovery,5000);
-        } catch (RuntimeException error) {
-            Log.e(TAG, "Fidle launcher could not start", error);
-            showBrowserRecovery();
+        super.onCreate(state);
+        Uri home = Uri.parse(getString(R.string.start_url));
+        Uri incoming = getIntent().getData();
+        launchUrl = isFidleLink(incoming, home) ? incoming : home;
+        setContentView(R.layout.launcher);
+        findViewById(R.id.launch_retry).setOnClickListener(view -> launchFidle());
+        findViewById(R.id.launch_browser).setOnClickListener(view -> openBrowser());
+        getWindow().getDecorView().post(this::launchFidle);
+    }
+
+    private boolean isFidleLink(Uri incoming, Uri home) {
+        return incoming != null && "https".equalsIgnoreCase(incoming.getScheme())
+                && home.getHost().equalsIgnoreCase(incoming.getHost())
+                && incoming.getUserInfo() == null && (incoming.getPort() == -1 || incoming.getPort() == 443)
+                && "/".equals(incoming.getPath());
+    }
+
+    private void launchFidle() {
+        if (isFinishing() || handedOff || connecting) return;
+        showStatus(R.string.launch_opening, false);
+        String provider = CustomTabsClient.getPackageName(this, browserPackages());
+        if (provider == null) {
+            showRecovery();
+            return;
         }
+        CustomTabsServiceConnection candidate = new CustomTabsServiceConnection() {
+            @Override
+            public void onCustomTabsServiceConnected(ComponentName name, CustomTabsClient client) {
+                if (connection != this || !connecting || handedOff || isFinishing()) return;
+                try {
+                    CustomTabsSession session = client.newSession(null);
+                    if (session == null) {
+                        showRecovery();
+                        return;
+                    }
+                    new TrustedWebActivityIntentBuilder(launchUrl).build(session)
+                            .launchTrustedWebActivity(FidleLauncherActivity.this);
+                    finishHandoff();
+                } catch (RuntimeException error) {
+                    showRecovery();
+                }
+            }
+
+            @Override
+            public void onServiceDisconnected(ComponentName name) {
+                if (connection == this && !handedOff) showRecovery();
+            }
+        };
+
+        try {
+            connecting = CustomTabsClient.bindCustomTabsService(this, provider, candidate);
+        } catch (RuntimeException error) {
+            connecting = false;
+        }
+        if (connecting) {
+            connection = candidate;
+            main.postDelayed(browserTimeout, 5000);
+        } else {
+            showRecovery();
+        }
+    }
+
+    private void showRecovery() {
+        if (handedOff || isFinishing()) return;
+        disconnect();
+        showStatus(R.string.browser_recovery, true);
+    }
+
+    private void showStatus(int message, boolean showRetry) {
+        ((TextView) findViewById(R.id.launch_status)).setText(message);
+        findViewById(R.id.launch_retry).setVisibility(showRetry ? View.VISIBLE : View.GONE);
+    }
+
+    private void openBrowser() {
+        disconnect();
+        for (String browser : browserPackages()) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, launchUrl)
+                        .addCategory(Intent.CATEGORY_BROWSABLE).setPackage(browser));
+                finishHandoff();
+                return;
+            } catch (RuntimeException error) {
+                // Try another installed browser if the preferred one was disabled.
+            }
+        }
+        showStatus(R.string.browser_required, true);
+    }
+
+    private List<String> browserPackages() {
+        Intent probe = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/"))
+                .addCategory(Intent.CATEGORY_BROWSABLE);
+        PackageManager manager = getPackageManager();
+        ResolveInfo preferred = manager.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY);
+        List<String> result = new ArrayList<>();
+        for (ResolveInfo match : manager.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY)) {
+            String id = match.activityInfo.packageName;
+            if (id.equals(getPackageName()) || result.contains(id)) continue;
+            if (preferred != null && id.equals(preferred.activityInfo.packageName)) result.add(0, id);
+            else result.add(id);
+        }
+        return result;
+    }
+
+    private void finishHandoff() {
+        handedOff = true;
+        disconnect();
+        finish();
+    }
+
+    private void disconnect() {
+        main.removeCallbacks(browserTimeout);
+        connecting = false;
+        if (connection == null) return;
+        CustomTabsServiceConnection previous = connection;
+        connection = null;
+        unbindService(previous);
     }
 
     @Override
     protected void onDestroy() {
-        mainThread.removeCallbacks(showRecovery);
+        disconnect();
         super.onDestroy();
-    }
-
-    @Override
-    protected TwaLauncher.FallbackStrategy getFallbackStrategy() {
-        return (context, builder, provider, onComplete) -> {
-            if (provider != null) {
-                try {
-                    TwaLauncher.CCT_FALLBACK_STRATEGY.launch(context, builder, provider, onComplete);
-                    return;
-                } catch (ActivityNotFoundException | SecurityException error) {
-                    Log.w(TAG, "Browser tab could not start", error);
-                }
-            }
-            showBrowserRecovery();
-        };
-    }
-
-    private void showBrowserRecovery() {
-        if (recoveryShown || isFinishing()) return;
-        recoveryShown = true;
-        mainThread.removeCallbacks(showRecovery);
-        Intent openFidle = browserIntent();
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
-                .setTitle(R.string.launch_problem)
-                .setNegativeButton(android.R.string.cancel, (window, which) -> finish())
-                .setOnCancelListener(window -> finish());
-
-        if (openFidle == null) {
-            dialog.setMessage(R.string.browser_required);
-        } else {
-            dialog.setMessage(R.string.browser_recovery)
-                    .setPositiveButton(R.string.open_in_browser, (window, which) -> {
-                        try {
-                            startActivity(openFidle);
-                            finish();
-                        } catch (ActivityNotFoundException | SecurityException error) {
-                            Log.w(TAG, "System browser could not start", error);
-                            new AlertDialog.Builder(this)
-                                    .setTitle(R.string.launch_problem)
-                                    .setMessage(R.string.browser_required)
-                                    .setPositiveButton(android.R.string.ok, (notice, button) -> finish())
-                                    .setOnCancelListener(notice -> finish())
-                                    .show();
-                        }
-                    });
-        }
-        dialog.show();
-    }
-
-    private Intent browserIntent() {
-        // Resolve browsers for a generic address so Android can't choose Fidle's own App Link.
-        Intent probe = new Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com/"))
-                .addCategory(Intent.CATEGORY_BROWSABLE);
-        PackageManager packages = getPackageManager();
-        ResolveInfo preferred = packages.resolveActivity(probe, PackageManager.MATCH_DEFAULT_ONLY);
-        List<ResolveInfo> browsers = packages.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY);
-        String firstBrowser = null;
-        for (ResolveInfo candidate : browsers) {
-            String browser = candidate.activityInfo.packageName;
-            if (getPackageName().equals(browser)) continue;
-            if (preferred != null && preferred.activityInfo.packageName.equals(browser)) {
-                return openWith(browser);
-            }
-            if (firstBrowser == null) firstBrowser = browser;
-        }
-        return firstBrowser == null ? null : openWith(firstBrowser);
-    }
-
-    private Intent openWith(String browserPackage) {
-        return new Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.start_url)))
-                .addCategory(Intent.CATEGORY_BROWSABLE)
-                .setPackage(browserPackage);
     }
 }

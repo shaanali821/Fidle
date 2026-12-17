@@ -2,6 +2,7 @@ import {createService,fail,initialState,requestData,reservedUsername} from './fi
 import {checkPassword,createPassword,credentials,limitRequests,sessionKey,usernameInput} from './accounts.mjs';
 import {handleOAuth,providers} from './oauth.mjs';
 import {beginPagesSignIn,finishPagesSignIn,pagesOrigin,pagesRequest,sessionHeader} from './pages.mjs';
+import {handleMessages} from './messages.mjs';
 import assets from './site-assets.mjs';
 
 const dictionaries = {user:'users',session:'sessions',chat:'chats'};
@@ -307,6 +308,7 @@ async function serve(request, env) {
       fail(403,'Open Fidle to continue.');
     }
   }
+  if (url.pathname === '/api/messages') return apiResponse(await handleMessages(request,url,env,tokenFrom(request)));
   if (url.pathname.startsWith('/api/auth/')) return handleAccount(request,url,env);
   if (url.pathname.startsWith('/api/')) return handleApi(request,url,env);
   if (url.pathname.startsWith('/auth/')) {

@@ -1,5 +1,7 @@
 const paths = {
   feather:'<path d="M20.2 3.8a5.6 5.6 0 0 1 0 7.9L12 20H4v-8l8.3-8.2a5.6 5.6 0 0 1 7.9 0Z"/><path d="M16 8 2 22m7-7h8"/>',
+  inbox:'<path d="M20 11.5a7.8 7.8 0 0 1-8 7.5H5l1.4-3.8A7.5 7.5 0 1 1 20 11.5Z"/><path d="M9 10h6m-6 3h4"/>',
+  back:'<path d="M19 12H5m7 7-7-7 7-7"/>',
   search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
   plus:'<path d="M12 5v14M5 12h14"/>',
   home:'<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2h-3v-7H8v7H5a2 2 0 0 1-2-2z"/>',
@@ -78,7 +80,7 @@ function navLink(label, href, glyph, current, isSpace = false) {
 }
 
 function renderNav(route) {
-  const destinations = [['Home','home','home'],['Community','community','comment'],['Explore','explore','compass'],['My Spaces','spaces','users'],['Saved','saved','bookmark']];
+  const destinations = [['Home','home','home'],['Community','community','comment'],['Explore','explore','compass'],['My Spaces','spaces','users'],['Messages','messages','inbox'],['Saved','saved','bookmark']];
   let active = route.split('/')[0];
   if (active === 'invite') active = 'community';
   if (active === 'space') active = state.user.joined.includes(route.split('/')[1]) ? 'spaces' : 'explore';
@@ -334,8 +336,11 @@ function writerPage(writer) {
   const filters = ['All',...Object.keys(types).filter(type => posts.some(post => post.type === type))];
   const selected = filters.includes(profileFilter) ? profileFilter : 'All';
   const shown = selected === 'All' ? posts : posts.filter(post => post.type === selected);
-  const controls = own ? action('Edit profile','profile',{className:'button outline',glyph:'edit'}) : follow(writer);
-  const stats = [[posts.length,'Posts'],[writer.followers,'Followers'],[writer.followingCount,'Following']];
+  const controls = own ? action('Edit profile','profile',{className:'button outline',glyph:'edit'})
+    : follow(writer) + (writer.canMessage ? '<a class="button outline" href="#messages/' + escape(writer.id) + '">' + icon('inbox') + ' Message</a>' : '');
+  const stats = '<div class="profile-stat"><strong>' + number.format(posts.length) + '</strong> Posts</div>'
+    + [['Followers',writer.followers],['Following',writer.followingCount]].map(([label,count]) =>
+      action(number.format(count) + ' ' + label,label.toLowerCase(),{id:writer.id,className:'profile-stat'})).join('');
   const featured = writer.poem ? '<section class="featured-poem" aria-labelledby="poem-heading"><h2 id="poem-heading">' + icon('feather')
     + ' Featured poem</h2>' + (writer.poemTitle ? '<h3>' + escape(writer.poemTitle) + '</h3>' : '')
     + '<p>' + escape(writer.poem) + '</p></section>' : '';
@@ -348,8 +353,7 @@ function writerPage(writer) {
   }).join('');
   return '<section class="panel profile-card"><div class="profile-banner"></div><div class="profile-details"><div class="profile-identity">'
     + avatar(writer,'profile-avatar') + '<div class="profile-name"><h1>' + escape(writer.name) + '</h1><p>@' + escape(writer.handle)
-    + '</p></div>' + controls + '</div><dl class="profile-stats">' + stats.map(([value,label]) => '<div><dt>' + label + '</dt><dd>'
-      + number.format(value) + '</dd></div>').join('') + '</dl>'
+    + '</p></div><div class="profile-controls">' + controls + '</div></div><div class="profile-stats" aria-label="Profile statistics">' + stats + '</div>'
     + (writer.bio ? '<p class="profile-bio">' + escape(writer.bio) + '</p>' : '') + profileMemberships(writer,own)
     + (own ? '<div class="profile-account">' + (state.user.signedIn
       ? action('Sign out','signout',{className:'button outline'})
@@ -430,7 +434,7 @@ function render() {
   if (page !== 'search') search.value = '';
   renderNav(route);
   document.querySelector('.layout').classList.toggle('community-layout',communityLayout);
-  discover.hidden = communityLayout || ['spaces','community','profile','writer','signin','signup'].includes(page);
+  discover.hidden = communityLayout || ['spaces','community','profile','writer','signin','signup','messages'].includes(page);
   if (!discover.hidden) renderDiscover();
   profileButton.innerHTML = avatar(state.user);
   signInLink.hidden = Boolean(state.user.signedIn) || page === 'signin' || page === 'signup';
@@ -444,7 +448,8 @@ function render() {
     }
     return;
   }
-  if (page === 'home') main.innerHTML = home();
+  if (page === 'messages') directMessages.render(id);
+  else if (page === 'home') main.innerHTML = home();
   else if (page === 'explore') main.innerHTML = explorePage();
   else if (page === 'spaces') main.innerHTML = mySpacesPage();
   else if (page === 'community' && !id) main.innerHTML = communityIndex();
@@ -467,6 +472,25 @@ function openDialog(title, content, description = '') {
     + '</div><button type="button" class="icon-button" data-action="close" aria-label="Close dialog">' + icon('x') + '</button></div>' + content;
   if (!dialog.open) dialog.showModal();
   dialog.querySelector('input,textarea')?.focus();
+}
+
+async function showConnections(id,kind) {
+  const writer = Object.hasOwn(state.writers,id) && state.writers[id];
+  if (!writer) return;
+  const heading = kind === 'followers' ? 'Followers' : 'Following';
+  openDialog(heading,'<div class="connections-list"><p class="direct-status" role="status">Loading writers…</p></div>','@' + writer.handle);
+  const list = dialog.querySelector('.connections-list');
+  try {
+    const response = await fidleConnection.request('/api/connections?' + new URLSearchParams({id}));
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    if (!list.isConnected || !dialog.open) return;
+    const people = data[kind].map(person => state.writers[person]).filter(Boolean);
+    list.innerHTML = people.length ? people.map(writerRow).join('')
+      : '<p class="direct-status">' + (kind === 'followers' ? 'No followers yet.' : 'No writers followed yet.') + '</p>';
+  } catch (error) {
+    list.textContent = error.message || 'Couldn’t load writers. Try again.';
+  }
 }
 
 function form(name, fields, button) {
@@ -655,6 +679,8 @@ document.addEventListener('click',async event => {
     }
     else if (name === 'close') dialog.close();
     else if (name === 'profile') editProfile();
+    else if (name === 'followers' || name === 'following') await showConnections(id,name);
+    else if (name === 'older-messages') directMessages.older();
     else if (name === 'signout') {
       await mutate('auth/signout',{});
       location.hash = 'signin';
@@ -683,6 +709,11 @@ document.addEventListener('click',async event => {
     } else if (['like','save','join','follow'].includes(name)) {
       await mutate(name,{id});
       Array.from(document.querySelectorAll('button[data-action="' + name + '"]')).find(item => item.dataset.id === id)?.focus({preventScroll:true});
+      if (name === 'follow' && button.closest('.connections-list')) {
+        const row = button.closest('.writer-item');
+        row.outerHTML = writerRow(state.writers[id]);
+        dialog.querySelector('[data-action="follow"][data-id="' + id + '"]')?.focus({preventScroll:true});
+      }
       if (name === 'save') notice(state.user.saved.includes(id) ? 'Added to saved writing.' : 'Removed from saved writing.');
     }
   } catch (error) {
@@ -694,6 +725,11 @@ document.addEventListener('click',async event => {
 
 document.addEventListener('submit',async event => {
   const target = event.target;
+  if (target.matches('[data-direct-form]')) {
+    event.preventDefault();
+    await directMessages.send(target);
+    return;
+  }
   if (target.matches('[data-chat-form]')) {
     event.preventDefault();
     await sendChat(target);
@@ -787,7 +823,12 @@ window.addEventListener('hashchange',() => {
 window.addEventListener('focus',() => {
   if (state && !dialog.open && !['signin','signup'].includes(locationRoute())) refresh().catch(() => {});
   pollChat();
+  directMessages.poll();
 });
-document.addEventListener('visibilitychange',pollChat);
+document.addEventListener('visibilitychange',() => {
+  pollChat();
+  directMessages.poll();
+});
 setInterval(pollChat,2000);
+setInterval(directMessages.poll,3500);
 fidleConnection.resume().then(refresh).catch(error => {main.innerHTML = empty('Fidle couldn’t load',error.message);});
