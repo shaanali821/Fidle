@@ -133,6 +133,9 @@ function postAction(post, name, glyph, label, content = '', pressed) {
     + icon(glyph) + content + '</button>';
 }
 
+const samplePosts = new Set(['small-things','first-coffee','lost-and-found','pocket']);
+const postDate = post => samplePosts.has(post.id) ? 'Sample writing' : '<time datetime="' + new Date(post.time).toISOString() + '">' + escape(relativeTime(post.time)) + '</time>';
+
 function renderPost(post) {
   const writer = state.writers[post.userId];
   const spaces = post.spaceIds.map(getSpace).filter(Boolean);
@@ -142,14 +145,15 @@ function renderPost(post) {
   const saved = state.user.saved.includes(post.id);
   return '<article class="post" id="post-' + post.id + '"><header class="post-head">' + avatar(writer)
     + '<div class="author-text"><a class="author-name" href="' + writerLink(writer) + '">' + escape(writer.name) + '</a><div class="post-meta">' + locations
-    + '<time datetime="' + new Date(post.time).toISOString() + '">' + relativeTime(post.time) + '</time></div></div><span class="tag ' + types[post.type] + '">' + post.type + '</span></header>'
+    + postDate(post) + '</div></div><span class="tag ' + types[post.type] + '">' + post.type + '</span></header>'
+    + (post.openToFeedback ? '<p class="feedback-badge">Open to feedback</p>' : '')
     + '<div class="post-content"' + (!post.communityId && post.userId !== state.user.id ? ' data-reading-post="' + post.id + '"' : '') + '>'
     + (post.title ? '<h2 class="post-title">' + escape(post.title) + '</h2>' : '') + '<p class="post-copy ' + post.type.toLowerCase() + '">' + escape(post.text) + '</p></div>'
     + '<footer class="post-actions">' + postAction(post,'like','heart','Like this post',number.format(post.likeCount),post.liked)
     + postAction(post,'replies','comment','Read or write replies',String(post.replies.length))
-    + postAction(post,'suggestions','idea','Suggestions','<span>Suggestion' + (post.suggestions.length ? ' · ' + number.format(post.suggestions.length) : '') + '</span>')
+    + postAction(post,'suggestions','idea','Suggestions','<span>Suggestions' + (post.suggestions.length ? ' · ' + number.format(post.suggestions.length) : '') + '</span>')
     + postAction(post,'share','share','Copy post link')
-    + (post.communityId && post.userId === state.user.id ? postAction(post,'public-copy','edit','Prepare public version','Public version') : '')
+    + (post.communityId && post.userId === state.user.id ? postAction(post,'public-copy','edit','Prepare a public copy','Prepare a public copy') : '')
     + (post.communityId ? '' : postAction(post,'save','bookmark','Save this post','',saved)) + '</footer></article>';
 }
 
@@ -174,18 +178,20 @@ function quickCompose(spaceId = '') {
 
 function home() {
   const forYou = tab === 'For you';
-  let posts = state.posts.filter(post => !post.communityId && (forYou || state.user.following.includes(post.userId)));
+  const feedback = tab === 'Feedback';
+  let posts = state.posts.filter(post => !post.communityId && (feedback ? post.openToFeedback : forYou || state.user.following.includes(post.userId)));
   const order = forYou ? forYouSort : sort;
   if (order === 'Recommended' && state.recommendedPostIds) {
     const byId = new Map(posts.map(post => [post.id,post]));
     posts = state.recommendedPostIds.map(id => byId.get(id)).filter(Boolean);
   }
-  const message = forYou ? 'New writing will appear here.' : 'Follow a writer to see their posts here.';
+  const message = feedback ? 'Writers who ask for feedback will appear here.' : forYou ? 'New writing will appear here.' : 'Follow a writer to see their posts here.';
   return '<section class="hero"><div class="hero-art" aria-hidden="true"></div><div class="hero-content"><h1>A little space<br>for <em>big feelings.</em></h1>'
     + '<p>A cozy corner for poems, little stories, and whatever’s on your mind.</p>'
-    + action('Start writing','compose',{className:'button primary',glyph:'feather'}) + '</div></section>'
+    + '<div class="hero-choices">' + action('Start writing','compose',{className:'button primary',glyph:'feather'})
+    + '<a class="button subtle" href="#explore">Find something to read</a></div></div></section>'
     + '<div class="feed-head"><div class="tabs" role="group" aria-label="Filter feed">'
-    + ['For you','Following'].map(label => action(label,'tab',{id:label,pressed:tab === label,className:'tab'})).join('') + '</div>'
+    + ['For you','Following','Feedback'].map(label => action(label,'tab',{id:label,pressed:tab === label,className:'tab'})).join('') + '</div>'
     + sortControl(forYou) + '</div>' + quickCompose() + postList(posts,message,undefined,order);
 }
 
@@ -360,7 +366,7 @@ function writerPage(writer) {
     return '<a class="profile-piece ' + types[post.type] + '" href="#post/' + post.id + '"><div class="piece-meta"><span>'
       + escape(post.type) + '</span>' + lock + '</div>'
       + (post.title ? '<h3>' + escape(post.title) + '</h3>' : '') + '<p>' + escape(post.text) + '</p>'
-      + '<time datetime="' + new Date(post.time).toISOString() + '">' + escape(relativeTime(post.time)) + '</time></a>';
+      + '<span>' + postDate(post) + '</span></a>';
   }).join('');
   return '<section class="panel profile-card"><div class="profile-banner"></div><div class="profile-details"><div class="profile-identity">'
     + avatar(writer,'profile-avatar') + '<div class="profile-name"><h1>' + escape(writer.name) + '</h1><p>@' + escape(writer.handle)
@@ -581,6 +587,10 @@ function editProfile() {
   });
 }
 
+function draftKey(community, source) {
+  return 'fidle-draft:' + state.user.id + ':' + (source ? 'copy:' + source.id : community ? 'group:' + community.id : 'public');
+}
+
 function compose(spaceId, prompt = false, community, draft) {
   const spaces = joinedSpaces();
   const spaceOptions = spaces.map(space => '<label><input type="checkbox" name="spaceIds" value="' + space.id + '"'
@@ -589,15 +599,58 @@ function compose(spaceId, prompt = false, community, draft) {
     + (spaces.length ? '<div class="space-options-list">' + spaceOptions + '</div>' : '<p>Join a writing space to share posts there.</p>') + '</fieldset>';
   const defaultType = {poetry:'Poetry',fiction:'Fiction',prompts:prompt ? 'Thought' : 'Prompt'}[spaceId] || 'Thought';
   const typeSelect = '<label>Writing type<select name="type">' + Object.keys(types).map(type => '<option' + (type === defaultType ? ' selected' : '') + '>' + type + '</option>').join('') + '</select></label>';
-  openDialog(draft ? 'Prepare public version' : community ? 'Write a community post' : 'Write a post',form('post',typeSelect + '<label>Title (optional)<input name="title" maxlength="90" placeholder="Give it a title"></label>'
+  const audience = community ? 'Private · ' + community.name : 'Public feed';
+  openDialog(draft ? 'Prepare a public copy' : community ? 'Write a private group post' : 'Write a post',
+    form('post','<p class="audience-label"><strong>Visible to:</strong> ' + escape(audience) + '</p>'
+    + typeSelect + '<label>Title (optional)<input name="title" maxlength="90" placeholder="Give it a title"></label>'
     + '<label>Your writing<textarea name="text" required maxlength="4000" placeholder="Start with whatever comes to mind…"></textarea></label>'
-    + shareTo,draft ? 'Publish to main feed' : 'Publish post'),draft ? 'Edit this copy for the main feed. Only the title and writing will be shared.' : community ? 'Only members of ' + community.name + ' can read this post.' : prompt ? dailyPrompt : 'Your post appears in the main feed.');
-  if (draft) {
-    const fields = dialog.querySelector('form').elements;
-    fields.title.value = draft.title;
-    fields.text.value = draft.text;
-    fields.type.value = draft.type;
+    + '<label class="feedback-option"><input type="checkbox" name="openToFeedback"> Open to constructive feedback</label>'
+    + shareTo + '<div class="composer-tools"><button type="button" class="button subtle" data-save-draft>Save draft</button>'
+    + '<button type="button" class="button subtle" data-preview aria-expanded="false">Preview</button></div>'
+    + '<p class="section-note" role="status" data-draft-status></p>'
+    + '<section class="writing-preview" data-writing-preview hidden aria-label="Post preview"></section>',
+    community ? 'Post to private group' : 'Publish to public feed'),
+    draft ? 'Your private post and its discussion stay in the group.' : community ? 'Only group members can read this post.' : prompt ? dailyPrompt : '');
+  const editor = dialog.querySelector('form');
+  const fields = editor.elements;
+  const preview = editor.querySelector('[data-writing-preview]');
+  const previewButton = editor.querySelector('[data-preview]');
+  const status = editor.querySelector('[data-draft-status]');
+  const key = draftKey(community, draft);
+  editor.dataset.draftKey = key;
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(key)); } catch {}
+  if (saved || draft) {
+    const item = saved || draft;
+    fields.title.value = item.title || '';
+    fields.text.value = item.text || '';
+    if (Object.hasOwn(types,item.type)) fields.type.value = item.type;
+    fields.openToFeedback.checked = item.openToFeedback === true;
+    if (saved) {
+      if (Array.isArray(saved.spaceIds)) {
+        for (const box of editor.querySelectorAll('input[name="spaceIds"]')) box.checked = saved.spaceIds.includes(box.value);
+      }
+      status.textContent = 'Draft restored from this device.';
+    }
   }
+  function showPreview() {
+    if (preview.hidden) return;
+    preview.innerHTML = (fields.title.value ? '<h3 class="post-title">' + escape(fields.title.value) + '</h3>' : '')
+      + '<p class="post-copy ' + fields.type.value.toLowerCase() + '">' + escape(fields.text.value || 'Start writing to preview your post.') + '</p>';
+  }
+  editor.addEventListener('input', showPreview);
+  previewButton.addEventListener('click', () => {
+    preview.hidden = !preview.hidden;
+    previewButton.setAttribute('aria-expanded', String(!preview.hidden));
+    previewButton.textContent = preview.hidden ? 'Preview' : 'Hide preview';
+    showPreview();
+  });
+  editor.querySelector('[data-save-draft]').addEventListener('click', () => {
+    try {
+      localStorage.setItem(key, JSON.stringify({title:fields.title.value,text:fields.text.value,type:fields.type.value,openToFeedback:fields.openToFeedback.checked,spaceIds:new FormData(editor).getAll('spaceIds')}));
+      status.textContent = 'Draft saved on this device. Nothing was posted.';
+    } catch { status.textContent = 'Couldn’t save a draft on this device.'; }
+  });
 }
 
 function postDiscussion(id, suggested = false) {
@@ -606,7 +659,7 @@ function postDiscussion(id, suggested = false) {
     const writer = state.writers[reply.userId];
     return '<div class="reply">' + avatar(writer,'mini') + '<div><strong>' + escape(writer.name) + '</strong><p>' + escape(reply.text) + '</p></div></div>';
   });
-  const placeholder = suggested ? 'Point to a line or detail and say how you’d improve it.' : 'What stayed with you?';
+  const placeholder = suggested ? 'Which line stayed with you? Where did you pause? Suggest one specific change.' : 'What stayed with you?';
   const label = suggested ? 'Your suggestion' : 'Your reply';
   const thread = suggested && !items.length ? '<p class="section-note">No suggestions yet. Offer the writer a specific, constructive edit.</p>' : '';
   openDialog(suggested ? 'Suggestions' : 'Replies','<div class="reply-list">' + items.join('') + '</div>' + thread
@@ -782,6 +835,7 @@ document.addEventListener('submit',async event => {
     }
     else dialog.close();
     if (name === 'post') {
+      try { localStorage.removeItem(target.dataset.draftKey); } catch {}
       location.hash = data.communityId ? communityLink(getCommunity(data.communityId)) : 'post/' + state.posts[0].id;
       notice('Your writing is posted.');
     }

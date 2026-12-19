@@ -3,11 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#f8f7fc">
+  <meta name="theme-color" content="#f7f0e5">
   <meta name="description" content="Fidle is a cozy corner of the internet for poems, little stories, and whatever’s on your mind.">
   <title>Fidle — A little space for big feelings</title>
   <link rel="preload" href="./assets/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="./assets/fraunces.woff2" as="font" type="font/woff2" crossorigin>
+  <script src="./theme.js"></script>
   <link rel="stylesheet" href="./style.css">
   <script defer src="./connection.js"></script>
   <script defer src="./messages.js"></script>
@@ -28,6 +29,7 @@
         <button class="button primary write-top" data-action="compose" aria-label="Write a post"><span data-icon="plus"></span><span>Write a post</span></button>
         <a id="sign-in-link" class="button subtle" href="#signin" hidden>Sign in</a>
         <a class="icon-button mobile-inbox" href="#messages" aria-label="Messages" title="Messages"><span data-icon="inbox"></span></a>
+        <button type="button" id="theme-toggle" class="icon-button theme-toggle" aria-label="Dark mode" aria-pressed="false"><span aria-hidden="true">☾</span></button>
         <a id="profile-button" class="profile-button" href="#profile" aria-label="Your profile"></a>
       </div>
     </div>
