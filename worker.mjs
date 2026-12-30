@@ -67,14 +67,15 @@ async function readState(db, token, accountId, room, cursor = 0, inviteToken) {
     ) ORDER BY position LIMIT 100`).bind(room,cursor,cursor+100,room,cursor,cursor+100),
     db.prepare(`SELECT COALESCE(
       (SELECT MAX(position)+1 FROM fidle_messages WHERE room = ?),
-      (SELECT json_array_length(value) FROM fidle_records WHERE kind = 'chat' AND id = ?),0) AS total`).bind(room,room)
+      (SELECT json_array_length(value) FROM fidle_records WHERE kind = 'chat' AND id = ?),0) AS total,
+      (SELECT value FROM fidle_records WHERE kind='moderation' AND id='global') AS moderationVersion`).bind(room,room)
   );
   const [head,usernames,records,messages,latest] = await db.batch(queries);
   const revision = head.results[0].revision;
   const state = revision === 0 ? initialState() : {users:{},sessions:{},chats:{},posts:[],spaces:[],communities:[],invites:[]};
   state.usernames = new Map(usernames.results.map(({userId,username}) => [userId,username]));
   if (revision > 0 && room) {
-    state.chatPage = {room,cursor,total:latest.results[0].total};
+    state.chatPage = {room,cursor,...latest.results[0]};
     state.chats = Object.create(null);
     state.chats[room] = messages.results.map(row => JSON.parse(row.value));
   }
@@ -124,6 +125,14 @@ async function writeState(db, {revision,state,previous,account,accountId,pagesGr
     else if (photo === '') statements.push(remove.bind('photo',id,writeId));
   }
   for (const [token,session] of Object.entries(state.sessions)) put('session',await sessionKey(token),session);
+  if (state.redaction) {
+    const {position,message} = state.redaction;
+    put('moderation','global',writeId);
+    const value = JSON.stringify(message);
+    statements.push(db.prepare(`UPDATE fidle_messages SET value=? WHERE room='global' AND position=? AND ${guard}`).bind(value,position,writeId));
+    statements.push(db.prepare(`UPDATE fidle_records SET value=json_replace(value,?,json(?))
+      WHERE kind='chat' AND id='global' AND ${guard}`).bind('$['+position+']',value,writeId));
+  }
   const append = db.prepare(`INSERT INTO fidle_messages (room,position,value) SELECT ?,?,? WHERE ${guard}`);
   if (revision === 0) {
     for (const [room,messages] of Object.entries(state.chats)) {
@@ -262,9 +271,10 @@ async function handleApi(request, url, env) {
   await limitRequests(db,request,bucket);
   if (!token) await limitRequests(db,request,'guest');
   const data = method === 'POST' ? await requestData(request,url.pathname === '/api/profile' ? 250000 : 20000) : undefined;
-  const room = url.pathname === '/api/chat' ? (method === 'POST' ? data.room : url.searchParams.get('room')) : null;
+  const removing = url.pathname === '/api/admin' && method === 'POST' && data.operation === 'remove-global';
+  const room = removing ? 'global' : url.pathname === '/api/chat' ? (method === 'POST' ? data.room : url.searchParams.get('room')) : null;
   if (url.pathname === '/api/chat' && (typeof room !== 'string' || room.length > 64)) fail(404,'Chat room not found.');
-  const cursor = room ? Number((method === 'POST' ? data.cursor : url.searchParams.get('after')) ?? 0) : 0;
+  const cursor = removing ? data.position : room ? Number((method === 'POST' ? data.cursor : url.searchParams.get('after')) ?? 0) : 0;
   if (!Number.isSafeInteger(cursor) || cursor < 0) fail(400,'Refresh the room to see its messages.');
   let inviteToken;
   if (method === 'POST' && url.pathname === '/api/accept-invite') {

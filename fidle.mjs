@@ -116,7 +116,7 @@ export function createService(state) {
       ...message,
       writer:publicWriter(state.users[message.userId] ?? seed.writers.find(writer => writer.id === message.userId))
     }));
-    return {cursor, messages};
+    return {cursor, messages, moderationVersion:room === 'global' ? state.chatPage?.moderationVersion : undefined};
   }
 
   function sendMessage(user, data) {

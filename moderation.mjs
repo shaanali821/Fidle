@@ -10,6 +10,15 @@ export function moderate(state,actor,signedIn,env,method,data) {
   if (method === 'POST') {
     const {id,operation} = data;
     if (typeof id !== 'string') fail(400,'Choose a post or writer.');
+    if (operation === 'remove-global') {
+      const position = data.position;
+      const message = state.chats.global?.[position - (state.chatPage?.cursor ?? 0)];
+      if (!message || message.id !== id || message.removed) fail(404,'Message no longer available.');
+      message.text = '';
+      message.removed = true;
+      state.redaction = {position,message};
+      return {changed:true,body:{removed:true}};
+    }
     if (operation === 'delete') {
       const index = state.posts.findIndex(post => post.id === id);
       if (index < 0) fail(404,'Post already removed.');

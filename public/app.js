@@ -84,10 +84,10 @@ function navLink(label, href, glyph, current, isSpace = false) {
 }
 
 function renderNav(route) {
-  const destinations = [['Home','home','home'],['Community','community','comment'],['Explore','explore','compass'],['My Spaces','spaces','users'],['Messages','messages','inbox'],['Saved','saved','bookmark']];
+  const destinations = [['Home','home','home'],['Community','community','comment'],['My Spaces','spaces','users'],['Convo','messages','inbox'],['Saved','saved','bookmark']];
   let active = route.split('/')[0];
   if (active === 'invite') active = 'community';
-  if (active === 'space') active = state.user.joined.includes(route.split('/')[1]) ? 'spaces' : 'explore';
+  if (active === 'space' || active === 'explore') active = 'spaces';
   if (!nav.childElementCount) {
     nav.innerHTML = destinations.map(([label,id,glyph]) => navLink(label,'#'+id,icon(glyph),active)).join('');
   } else {
@@ -128,7 +128,7 @@ function renderDiscover() {
   const spaces = joinedSpaces();
   discover.innerHTML = '<section class="panel" aria-labelledby="joined-title"><div class="panel-head"><h2 id="joined-title">My Spaces</h2>'
     + '<a class="panel-link" href="#spaces">View all</a></div>'
-    + (spaces.length ? spaces.map(joinedSpaceRow).join('') : '<p class="joined-empty">Join a public writing space to follow its latest posts. <a class="panel-link" href="#explore">Explore spaces</a></p>') + '</section>';
+    + (spaces.length ? spaces.map(joinedSpaceRow).join('') : '<p class="joined-empty">Join a public writing space to follow its latest posts.</p>') + '<div class="panel-head"><a class="panel-link" href="#explore">Explore Spaces</a><a class="panel-link" href="#messages">Convo</a></div></section>';
 }
 
 function postAction(post, name, glyph, label, content = '', pressed) {
@@ -202,9 +202,9 @@ function home() {
 
 function mySpacesPage() {
   const spaces = joinedSpaces().sort((a,b) => (latestInSpace(b)?.time || 0) - (latestInSpace(a)?.time || 0));
-  return '<h1 class="section-title">My Spaces</h1><p class="section-note">The latest writing in the public spaces you’ve joined.</p>'
+  return '<div class="feed-head"><h1 class="section-title">My Spaces</h1><a class="button subtle" href="#messages">' + icon('inbox') + ' Convo</a></div><p class="section-note">The latest writing in the public spaces you’ve joined.</p>'
     + (spaces.length ? '<div class="panel library-list">' + spaces.map(joinedSpaceRow).join('') + '</div>'
-      : '<div class="empty"><h2>Your reading list starts here</h2><p>Join a writing space to come back to it here.</p><a class="button subtle" href="#explore">Explore spaces</a></div>');
+      : '<div class="empty"><h2>Your reading list starts here</h2><p>Join a writing space to come back to it here.</p></div>') + explorePage();
 }
 
 function explorePage() {
@@ -212,11 +212,11 @@ function explorePage() {
   const authors = [...new Set(publicPosts.map(post => post.userId))].filter(id => id !== state.user.id);
   const prompt = '<section class="prompt"><h2 class="prompt-label">' + icon('sparkles') + ' Writing prompt</h2><p>“' + dailyPrompt + '”</p>'
     + action('Try this prompt','prompt',{className:'panel-link',glyph:'edit'}) + '</section>';
-  const cards = state.spaces.map(space => '<a class="panel space-card" href="' + spaceLink(space) + '">' + spaceIcon(space)
+  const cards = state.spaces.filter(space => !state.user.joined.includes(space.id)).map(space => '<a class="panel space-card" href="' + spaceLink(space) + '">' + spaceIcon(space)
     + '<h3 class="text-link">' + escape(space.name) + '</h3><p>' + escape(space.description) + '</p>'
     + '<span class="button subtle">Visit space ' + icon('arrow') + '</span></a>').join('');
-  return '<h1 class="section-title">Explore</h1>' + prompt + '<div class="feed-head"><h2>Writing spaces</h2>'
-    + action('Create a space','create-space',{className:'button subtle',glyph:'plus'}) + '</div><div class="space-grid">' + cards + '</div>'
+  return '<div class="feed-head" id="explore-spaces"><h2>Explore Spaces</h2>'
+    + action('Create a space','create-space',{className:'button subtle',glyph:'plus'}) + '</div><div class="space-grid">' + (cards || '<p>You’ve joined all available spaces.</p>') + '</div>' + prompt
     + '<section class="panel explore-writers"><h2>Discover writers</h2>' + authors.map(id => writerRow(state.writers[id])).join('') + '</section>';
 }
 
@@ -225,7 +225,7 @@ function communityIndex() {
     + '</span><h3>' + escape(group.name) + '</h3><p>' + escape(group.description) + '</p><span class="row-detail">Private · ' + number.format(group.count)
     + (group.count === 1 ? ' member' : ' members') + '</span></a>').join('');
   return '<div class="index-head"><h1 class="section-title">Community</h1>' + action('Create community','create-community',{className:'button primary',glyph:'plus'})
-    + '</div><h2 class="directory-heading">My private groups</h2>' + (cards ? '<div class="space-grid">' + cards + '</div>' : empty('Start a private writing group','Invite people to share drafts and chat. You can also join a group through an invitation.'))
+    + '</div><h2 class="directory-heading">My private groups</h2>' + (cards ? '<div class="space-grid">' + (cards || '<p>You’ve joined all available spaces.</p>') + '</div>' + prompt : empty('Start a private writing group','Invite people to share drafts and chat. You can also join a group through an invitation.'))
     + '<a class="panel lobby-link" href="#community/global"><span class="space-icon green">' + icon('globe') + '</span><span><strong>Global chat</strong><small>Public lobby · Open to everyone</small></span>' + icon('chevron') + '</a>';
 }
 
@@ -275,11 +275,16 @@ function communityPage({space,community,chatting}) {
       + (communityOptions ? '<optgroup label="Private groups">' + communityOptions + '</optgroup>' : '') + '</select>') + channels + '</header>' + body + '</section></div>';
 }
 
-function chatEntry(message) {
+function chatEntry(message, position, global) {
+  if (message.removed) return '';
+  const menu = global && state.user.admin
+    ? '<details class="chat-options"><summary aria-label="Message options for ' + escape(message.writer.name) + '" title="Message options">•••</summary>'
+      + action('Remove','remove-global',{id:position + ':' + message.id,className:'chat-remove'}) + '</details>'
+    : '';
   const time = new Date(message.time);
   return '<article class="chat-entry">' + avatar(message.writer,'small') + '<div><div class="chat-byline"><a class="author-name" href="' + writerLink(message.writer)
     + '">' + escape(message.writer.name) + '</a><time datetime="' + time.toISOString() + '" title="' + escape(time.toLocaleString())
-    + '">' + escape(relativeTime(message.time)) + '</time></div><p>' + escape(message.text) + '</p></div></article>';
+    + '">' + escape(relativeTime(message.time)) + '</time></div><p>' + escape(message.text) + '</p></div>' + menu + '</article>';
 }
 
 function applyChat(panel, result, scroll = false) {
@@ -287,13 +292,25 @@ function applyChat(panel, result, scroll = false) {
   const status = history.querySelector('.chat-status');
   const atBottom = history.scrollHeight - history.scrollTop - history.clientHeight < 40;
   const cursor = Number(panel.dataset.cursor);
+  if (panel.dataset.room === 'global') {
+    panel.dataset.admin = String(Boolean(state.user.admin));
+    const version = result.moderationVersion || '';
+    if (cursor && panel.dataset.version !== version) {
+      history.querySelector('.chat-log').replaceChildren();
+      panel.dataset.cursor = '0';
+      panel.dataset.version = version;
+      setTimeout(pollChat,0);
+      return;
+    }
+    panel.dataset.version = version;
+  }
   const unread = result.messages.slice(Math.max(0,cursor-result.cursor));
   if (unread.length) {
-    history.querySelector('.chat-log').insertAdjacentHTML('beforeend',unread.map(chatEntry).join(''));
-    if (cursor && (atBottom || scroll)) arrive(history.querySelector('.chat-log').lastElementChild);
+    history.querySelector('.chat-log').insertAdjacentHTML('beforeend',unread.map((m,i) => chatEntry(m,cursor+i,panel.dataset.room === 'global')).join(''));
+    if (cursor && unread.some(m => !m.removed) && (atBottom || scroll)) arrive(history.querySelector('.chat-log').lastElementChild);
     panel.dataset.cursor = String(result.cursor+result.messages.length);
   }
-  const message = Number(panel.dataset.cursor) ? '' : 'No messages yet. Say hello!';
+  const message = history.querySelector('.chat-entry') ? '' : 'No messages yet. Say hello!';
   if (status.textContent !== message) status.textContent = message;
   if (scroll || atBottom) history.scrollTop = history.scrollHeight;
 }
@@ -474,7 +491,7 @@ function render() {
   if (page !== 'search') search.value = '';
   renderNav(route);
   document.querySelector('.layout').classList.toggle('community-layout',communityLayout);
-  discover.hidden = communityLayout || ['spaces','community','profile','writer','signin','signup','messages'].includes(page);
+  discover.hidden = communityLayout || ['spaces','explore','community','profile','writer','signin','signup','messages'].includes(page);
   if (!discover.hidden) renderDiscover();
   profileButton.innerHTML = avatar(state.user);
   signInLink.hidden = Boolean(state.user.signedIn) || page === 'signin' || page === 'signup';
@@ -482,7 +499,7 @@ function render() {
   else profileButton.removeAttribute('aria-current');
   if (communityLayout) {
     const panel = main.querySelector('.chat-window[data-room]');
-    if (!chatting || panel?.dataset.room !== (community?.id ?? space?.id ?? 'global') || panel.dataset.joined !== String(!space || state.user.joined.includes(space.id))) {
+    if (!chatting || (panel?.dataset.room === 'global' && panel.dataset.admin !== String(Boolean(state.user.admin))) || panel?.dataset.room !== (community?.id ?? space?.id ?? 'global') || panel.dataset.joined !== String(!space || state.user.joined.includes(space.id))) {
       main.innerHTML = communityPage({space,community,chatting});
       pollChat();
     }
@@ -490,7 +507,7 @@ function render() {
   }
   if (page === 'messages') directMessages.render(id);
   else if (page === 'home') main.innerHTML = home();
-  else if (page === 'explore') main.innerHTML = explorePage();
+  else if (page === 'explore') { main.innerHTML = mySpacesPage(); requestAnimationFrame(() => main.querySelector('#explore-spaces')?.scrollIntoView()); }
   else if (page === 'spaces') main.innerHTML = mySpacesPage();
   else if (page === 'community' && !id) main.innerHTML = communityIndex();
   else if (page === 'saved') main.innerHTML = '<h1 class="section-title">Saved writing</h1>' + postList(state.posts.filter(post => state.user.saved.includes(post.id)),'Bookmark a post you’d like to read again.','Nothing saved yet');
@@ -728,7 +745,17 @@ async function mutate(name, data) {
 document.querySelectorAll('[data-icon]').forEach(element => {element.innerHTML = icon(element.dataset.icon);});
 profileButton.innerHTML = '<span class="avatar" aria-hidden="true">GW</span>';
 
+document.addEventListener('keydown',event => {
+  const menu = main.querySelector('.chat-options[open]');
+  if (menu && event.key === 'Escape') {
+    menu.open = false;
+    menu.querySelector('summary').focus();
+  }
+});
+
 document.addEventListener('click',async event => {
+  const menu = main.querySelector('.chat-options[open]');
+  if (menu && !menu.contains(event.target)) menu.open = false;
   const button = event.target.closest('button[data-action]');
   if (!button || !state) return;
   const {action: name, id} = button.dataset;
@@ -769,6 +796,21 @@ document.addEventListener('click',async event => {
       const item = received().find(x => x.reply.id === id);
       if (!item) return notice('Suggestion no longer available.');
       showActivity(item.post,'suggestion',id);
+    }
+    else if (name === 'remove-global') {
+      const options = button.closest('.chat-options');
+      options.open = false;
+      options.querySelector('summary').focus();
+      if (!confirm('Remove this message from Global Chat for everyone?')) return;
+      const [position,messageId] = id.split(':');
+      const response = await fidleConnection.request('/api/admin',{
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({operation:'remove-global',id:messageId,position:Number(position)})
+      });
+      if (!response.ok) throw new Error((await response.json()).error);
+      button.closest('.chat-entry').remove();
+      await pollChat();
+      notice('Message removed.');
     }
     else if (name === 'admin') await openAdmin();
     else if (name === 'compose') {

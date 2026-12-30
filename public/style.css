@@ -349,7 +349,6 @@ dialog{border:1px solid var(--line);border-radius:18px;width:min(540px,calc(100%
 .room-back{margin-bottom:12px}
 .chat-window.public-space-chat{display:block}
 .library-list .space-item+.space-item{border-top:1px solid var(--line)}
-@media(min-width:941px){.layout:has(#discover:not([hidden])) #navigation>a[href="#spaces"]{display:none}}
 @media(max-width:940px){#discover{display:none}}
 @media(min-width:941px){.layout:has(#discover[hidden]) main{grid-column:2/-1}}
 .post-actions{flex-wrap:wrap}
@@ -1098,3 +1097,17 @@ body {
 .dm-menu button { display: block; width: 100%; padding: 12px; text-align: left; border-radius: 10px; color: inherit; }
 .dm-menu button:hover, .dm-menu button:focus-visible { background: var(--wash); }
 .dm-menu [data-dm="delete"], .dm-menu [data-dm="block"][data-enabled="true"] { color: var(--danger, #c24444); }
+
+.chat-options { position: relative; margin-left: auto; flex: none; }
+.chat-options summary {
+  display: grid; place-items: center; width: 40px; height: 40px; cursor: pointer;
+  list-style: none; letter-spacing: 2px; color: var(--muted); border-radius: 50%;
+}
+.chat-options summary::-webkit-details-marker { display: none; }
+.chat-options[open] summary, .chat-options summary:hover { background: var(--wash); color: var(--gold); }
+.chat-options .chat-remove {
+  position: absolute; z-index: 2; top: 0; right: calc(100% + 6px);
+  height: 40px; padding: 0 18px; border: 1px solid var(--line); border-radius: 12px;
+  color: var(--danger, #c24444); background: var(--surface); box-shadow: var(--surface-shadow);
+  font-weight: 650;
+}

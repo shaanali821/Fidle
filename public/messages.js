@@ -12,18 +12,18 @@ const directMessages = (() => {
     const key = state.user.id + ':' + (peer ?? '');
     if (view?.key === key && view.root.isConnected) return;
     if (!state.user.signedIn) {
-      main.innerHTML = '<h1 class="section-title">Messages</h1><section class="empty messages-empty">'
+      main.innerHTML = '<h1 class="section-title">Convo</h1><section class="empty messages-empty">'
         + icon('inbox') + '<h2>Keep the conversation going</h2><p>Sign in to message another writer privately.</p>'
         + '<a href="#signin" class="button primary">Sign in</a></section>';
       return;
     }
     if (peer && (!person?.canMessage || peer === state.user.id)) {
-      main.innerHTML = '<h1 class="section-title">Messages</h1>'
+      main.innerHTML = '<h1 class="section-title">Convo</h1>'
         + empty('Conversation unavailable','Open a writer’s profile to start a conversation.')
         + '<a class="button subtle" href="#messages">Back to messages</a>';
       return;
     }
-    main.innerHTML = '<h1 class="section-title messages-title">Messages</h1><section class="direct-messages' + (person ? ' has-thread' : '') + '">'
+    main.innerHTML = '<h1 class="section-title messages-title">Convo</h1><section class="direct-messages' + (person ? ' has-thread' : '') + '">'
       + '<aside class="direct-inbox" aria-label="Conversations"><div class="direct-inbox-head"><h2>Inbox</h2>'
       + '<button class="dm-switch" aria-pressed="false">Requests</button>'
       + '<a class="icon-button" href="#search" aria-label="Find a writer" title="Find a writer">' + icon('search') + '</a></div>'
@@ -178,7 +178,7 @@ const directMessages = (() => {
       }
       badge.textContent = count > 99 ? '99+' : count;
       badge.hidden = !count;
-      link.setAttribute('aria-label',count ? 'Messages, ' + count + ' unread conversations or requests' : 'Messages');
+      link.setAttribute('aria-label',count ? 'Convo, ' + count + ' unread conversations or requests' : 'Convo');
     }
   }
 

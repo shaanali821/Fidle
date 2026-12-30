@@ -24,3 +24,14 @@ test('only the signed-in owner can delete or suspend writers',()=>{
   assert.deepEqual(state.posts,[]);
   assert.deepEqual(writer.saved,[]);
 });
+test('only the owner can remove a global message, preserving chat positions',()=>{
+  const state = {usernames:new Map([['a','admin'],['b','reader']]),chatPage:{cursor:101},chats:{global:[{id:'m',text:'bad'},{id:'n',text:'next'}]}};
+  const remove = (id,position=101)=>moderate(state,{id},true,{FIDLE_OWNER_ID:'a'},'POST',{operation:'remove-global',id:'m',position});
+  assert.throws(()=>remove('b'),/Owner/);
+  assert.throws(()=>remove('a',102),/available/);
+  assert.equal(state.chats.global[0].text,'bad');
+  remove('a');
+  assert.equal(state.redaction.message.text,'');
+  assert.equal(state.chats.global[1].text,'next');
+  assert.throws(()=>remove('a'),/available/);
+});
