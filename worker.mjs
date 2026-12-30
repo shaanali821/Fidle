@@ -1,8 +1,11 @@
+import {notifications,recordActivity} from './notifications.mjs';
+import {isOwner,moderate} from './moderation.mjs';
 import {createService,fail,initialState,requestData,reservedUsername} from './fidle.mjs';
 import {randomKey,checkPassword,createPassword,credentials,limitRequests,sessionKey,usernameInput} from './accounts.mjs';
 import {handleOAuth,providers} from './oauth.mjs';
 import {beginPagesSignIn,finishPagesSignIn,pagesOrigin,pagesRequest,sessionHeader} from './pages.mjs';
 import {handleMessages} from './messages.mjs';
+import {handlePush,notifyMessage} from './push.mjs';
 import assets from './site-assets.mjs';
 
 const dictionaries = {user:'users',session:'sessions',chat:'chats'};
@@ -147,8 +150,10 @@ async function writeState(db, {revision,state,previous,account,accountId,pagesGr
   return db.batch(statements);
 }
 
-function accountBody(body,signedIn,env) {
+function accountBody(body,signedIn,env,posts) {
   body.user.signedIn = signedIn;
+  body.user.admin = isOwner(body.user,signedIn,env);
+  if (body.user.admin) body.user.reportCount = posts.reduce((n,p)=>n+(p.reports?.length || 0),0);
   body.user.needsUsername = signedIn && !body.user.username;
   body.authProviders = providers(env);
   return body;
@@ -176,7 +181,7 @@ async function accountSession(request,env,action,identity,pagesAttempt) {
       auth = service.authenticate(token,sessionCookieType(context,token,pages,accountCookie),legacyGuest);
       if (!auth.signedIn) fail(401,'Sign in before choosing a username.');
       const current = context.state.usernames.get(auth.user.id);
-      if (current === identity.username) return {body:accountBody(service.snapshot(auth.user),true,env)};
+      if (current === identity.username) return {body:accountBody(service.snapshot(auth.user),true,env,context.state.posts)};
       if (current) fail(409,'Your account already has a username.');
       if (context.account) fail(409,'That username is taken.');
       context.account = {userId:auth.user.id};
@@ -193,6 +198,7 @@ async function accountSession(request,env,action,identity,pagesAttempt) {
       }
       const user = context.state.users[context.account.userId];
       if (!user) fail(401,'Could not open that account.');
+      if (user.banned) fail(403,"This account is banned.");
       auth = {user,...(auth?.session && {session:auth.session})};
       if (pagesAttempt) {
         delete context.state.sessions[token];
@@ -207,7 +213,7 @@ async function accountSession(request,env,action,identity,pagesAttempt) {
       }
     }
     const [commit] = await writeState(env.DB,context);
-    if (commit.meta.changes === 1) return {body:accountBody(service.snapshot(auth.user),signedIn,env),cookies:pages ? [] : cookies,token:pages ? nextToken : undefined,code};
+    if (commit.meta.changes === 1) return {body:accountBody(service.snapshot(auth.user),signedIn,env,context.state.posts),cookies:pages ? [] : cookies,token:pages ? nextToken : undefined,code};
   }
   fail(503,'Fidle is busy. Please try again.');
 }
@@ -223,6 +229,8 @@ async function handleAccount(request,url,env) {
   const data = await requestData(request,4096);
   if (action === 'signout') {
     const result = await accountSession(request,env,action);
+    const token = tokenFrom(request).token;
+    if (token) await env.DB.prepare('DELETE FROM fidle_push_subscriptions WHERE session_key = ?').bind(await sessionKey(token)).run();
     return apiResponse(result,result.cookies,result.token);
   }
   if (action === 'username') {
@@ -276,8 +284,16 @@ async function handleApi(request, url, env) {
     if (signedIn && method === 'POST' && url.pathname !== '/api/read' && !context.state.usernames.has(user.id)) {
       fail(403,'Choose a username before posting or editing.');
     }
-    const result = service.dispatch(user,method,url,data);
-    if (result.body?.user) accountBody(result.body,signedIn,env);
+    if (!signedIn && method === 'POST' && url.pathname === '/api/post') fail(401,'Sign in to publish your writing.');
+    const result = url.pathname === '/api/notifications'
+      ? notifications(context.state,user,signedIn,env,method,data)
+      : url.pathname === '/api/admin'
+      ? moderate(context.state,user,signedIn,env,method,data)
+      : service.dispatch(user,method,url,data);
+    if (method === 'POST' && result.changed) recordActivity(context.state,user,url.pathname.slice(5),data.id);
+    if (result.body?.user) {
+      accountBody(result.body,signedIn,env,context.state.posts);
+    }
     if (!session && !result.changed && !context.previous.has('session/' + token)) return apiResponse(result);
     const [commit] = await writeState(db,context);
     if (commit.meta.changes === 1) return apiResponse(result,session && !pages ? guestCookies(session) : [],pages ? session : undefined);
@@ -285,7 +301,7 @@ async function handleApi(request, url, env) {
   fail(503,'Fidle is busy. Please try again.');
 }
 
-async function serve(request, env) {
+async function serve(request, env, execution) {
   const url = new URL(request.url);
   const api = url.pathname.startsWith('/api/');
   const fromPages = api && pagesRequest(request);
@@ -327,7 +343,16 @@ async function serve(request, env) {
         sessionCookie('fidle','',0),sessionCookie('__Host-fidle-account',token,2592000)]);
     }
   }
-  if (url.pathname === '/api/messages') return apiResponse(await handleMessages(request,url,env,tokenFrom(request)));
+  if (url.pathname === '/api/push') return apiResponse(await handlePush(request,env,tokenFrom(request)));
+  if (url.pathname === '/api/messages') {
+    const result = await handleMessages(request,url,env,tokenFrom(request));
+    if (result.delivery) {
+      const delivery = notifyMessage(env,result.delivery).catch(() => {});
+      if (execution?.waitUntil) execution.waitUntil(delivery);
+      else await delivery;
+    }
+    return apiResponse(result);
+  }
   if (url.pathname.startsWith('/api/auth/')) return handleAccount(request,url,env);
   if (url.pathname.startsWith('/api/')) return handleApi(request,url,env);
   if (url.pathname.startsWith('/auth/')) {
@@ -351,10 +376,10 @@ async function serve(request, env) {
 }
 
 export default {
-  async fetch(request,env) {
+  async fetch(request,env,execution) {
     let response;
     try {
-      response = await serve(request,env);
+      response = await serve(request,env,execution);
     } catch (error) {
       const status = error.status || 500;
       if (status === 500) console.error(error.message);
@@ -368,7 +393,7 @@ export default {
         response.headers.set('Access-Control-Expose-Headers',sessionHeader);
       }
     }
-    response.headers.set('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'");
+    response.headers.set('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'");
     response.headers.set('X-Frame-Options','DENY');
     response.headers.set('Referrer-Policy','no-referrer');
     response.headers.set('X-Content-Type-Options','nosniff');

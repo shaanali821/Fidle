@@ -80,9 +80,21 @@ test('sessions, privacy, follower lists, messages, and request limits',async t =
   const sessionToken = owner.cookies.get('fidle-account');
   const community = (await owner.api('community',{name:'Workshop',description:'Private writing'})).body.communityId;
   assert.ok(community);
-  const post = await owner.api('post',{communityId:community,type:'Poetry',text:'A private draft'});
+  const post = await owner.api('post',{communityId:community,type:'Poetry',text:'A private draft',openToFeedback:'on'});
+  assert.equal(post.body.posts.find(item => item.text === 'A private draft').openToFeedback,true);
   const postId = post.body.posts[0].id;
   const outsider = await visitor.api('state');
+  assert.equal((await visitor.api("post",{type:"Thought",text:"Guest draft"})).status,401);
+  assert.equal((await visitor.api("report",{id:postId,reason:"Spam"})).status,404);
+  const publicId = outsider.body.posts[0].id;
+  for (const note of ["first","private note"]) {
+    const reported = await visitor.api("report",{id:publicId,reason:"Spam",note});
+    assert.equal(reported.status,200);
+    assert.ok(!JSON.stringify(reported.body).includes("reports"));
+  }
+  const storedPost = db.prepare("SELECT value FROM fidle_records WHERE kind=? AND id=?").get("post",publicId);
+  assert.equal(JSON.parse(storedPost.value).reports.length,1);
+  assert.equal(JSON.parse(storedPost.value).reports[0].note,"private note");
   assert.ok(!outsider.body.posts.some(p => p.id === postId));
   assert.ok(!outsider.body.recommendedPostIds.includes(postId));
   assert.ok(!outsider.body.communities.some(g => g.id === community));
@@ -107,7 +119,10 @@ test('sessions, privacy, follower lists, messages, and request limits',async t =
   assert.deepEqual((await owner.api('chat?room='+community+'&after=100')).body.messages.map(m=>m.text),chat.body.messages.map(m=>m.text));
   assert.equal((await owner.api('profile',{name:'Changed'},{Origin:'https://other.example'})).status,403);
   assert.equal((await owner.api('state')).body.user.name,'Writer');
+  db.prepare('INSERT INTO fidle_push_subscriptions(endpoint,user_id,session_key,subscription,created_at,updated_at) VALUES(?,?,?,?,?,?)')
+    .run('https://fcm.googleapis.com/test-signout',originalId,await sessionKey(sessionToken),'{}',1,1);
   assert.equal((await owner.api('auth/signout',{})).body.user.signedIn,false);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM fidle_push_subscriptions').get().count,0);
   assert.ok(!owner.cookies.has('fidle-account'));
   const retired = client(); retired.cookies.set('fidle-account',sessionToken);
   assert.equal((await retired.api('state')).body.user.signedIn,false);
@@ -196,6 +211,7 @@ test('sessions, privacy, follower lists, messages, and request limits',async t =
   const peer = pagesAccount.body.user.id;
   const threadPath = 'messages?peer=' + peer;
   assert.equal((await visitor.api('messages')).status,401);
+  assert.equal((await visitor.api('messages?notifications=1')).status,401);
   assert.equal((await owner.api('messages',{peer:originalId,text:'me',clientId:crypto.randomUUID()})).status,404);
   const message = {peer,text:'A private note from the website',clientId:crypto.randomUUID()};
   const firstSend = await owner.api('messages',message);
@@ -206,10 +222,53 @@ test('sessions, privacy, follower lists, messages, and request limits',async t =
   assert.equal((await owner.api('messages',message)).body.message.id,firstMessage.id);
   assert.equal((await owner.api('messages',{...message,text:'different'})).status,409);
   assert.equal((await browser.api('messages?peer='+originalId,undefined,accountHeaders)).body.messages[0].text,message.text);
+  assert.equal(firstSend.body.request.status,'pending');
+  const requestAlert = (await browser.api('messages?notifications=1',undefined,accountHeaders)).body.items[0];
+  assert.equal(requestAlert.kind,'message-request');
+  assert.equal(requestAlert.peer,originalId);
+  assert.equal(requestAlert.preview,message.text);
+  assert.equal(requestAlert.read,false);
+  assert.deepEqual((await owner.api('messages?notifications=1')).body.items,[]);
+  assert.equal((await browser.api('messages',{peer:originalId,action:'read',upTo:firstMessage.id},accountHeaders)).status,200);
+  assert.equal((await browser.api('messages?notifications=1',undefined,accountHeaders)).body.items[0].read,true);
+  assert.equal((await browser.api('messages',{peer:originalId,action:'read',upTo:firstMessage.id+1000},accountHeaders)).status,400);
+  assert.equal((await owner.api('messages',{peer,action:'read',upTo:firstMessage.id})).status,400);
+  assert.equal((await owner.api(threadPath)).body.request.requesterId,originalId);
+  const requested = (await browser.api('messages',undefined,accountHeaders)).body;
+  assert.equal(requested.threads.length,0);
+  assert.equal(requested.requests[0].peer,originalId);
+  assert.equal((await browser.api('messages?requests=count',undefined,accountHeaders)).body.count,1);
+  assert.equal((await owner.api('messages?requests=count')).body.count,0);
+  assert.ok(!(await owner.api('messages')).body.threads.some(thread => thread.unread));
+  assert.equal((await owner.api('messages',{peer,text:'More before acceptance',clientId:crypto.randomUUID()})).status,403);
+  assert.equal((await browser.api('messages',{peer:originalId,text:'Reply before acceptance',clientId:crypto.randomUUID()},accountHeaders)).status,403);
+  for (const action of ['accept','decline']) assert.equal((await owner.api('messages',{peer,action})).status,409);
+  assert.equal((await browser.api('messages',{peer:originalId,action:'accept'},accountHeaders)).body.request.status,'accepted');
+  assert.equal((await browser.api('messages',{peer:originalId,action:'accept'},accountHeaders)).status,200);
+  assert.equal((await browser.api('messages?requests=count',undefined,accountHeaders)).body.count,0);
   assert.equal((await browser.api('messages',undefined,accountHeaders)).body.threads[0].peer,originalId);
   assert.equal((await browser.api('messages',{peer:originalId,text:'Reply from Pages',clientId:crypto.randomUUID()},accountHeaders)).status,200);
   const incoming = await owner.api(threadPath+'&after='+firstMessage.id);
   assert.deepEqual(incoming.body.messages.map(item=>item.text),['Reply from Pages']);
+  const incomingId = incoming.body.messages[0].id;
+  const messageAlert = (await owner.api('messages?notifications=1')).body.items[0];
+  assert.equal(messageAlert.kind,'message');
+  assert.equal(messageAlert.messageId,incomingId);
+  assert.equal(messageAlert.read,false);
+  assert.equal((await owner.api('messages')).body.threads[0].unread,1);
+  assert.equal((await owner.api('messages?requests=count')).body.count,1);
+  assert.equal((await owner.api('messages',{peer,action:'read',upTo:incomingId})).status,200);
+  assert.equal((await owner.api('messages?notifications=1')).body.items[0].read,true);
+  assert.equal((await owner.api('messages?requests=count')).body.count,0);
+  assert.ok(!(await owner.api('messages')).body.threads.some(thread => thread.unread));
+  const laterMessage = await browser.api('messages',{peer:originalId,text:'A new unread message',clientId:crypto.randomUUID()},accountHeaders);
+  assert.equal(laterMessage.status,200);
+  assert.equal((await owner.api('messages?notifications=1')).body.items[0].read,false);
+  assert.equal((await owner.api('messages',{peer,action:'read',upTo:laterMessage.body.message.id})).status,200);
+  await owner.api('messages',{peer,action:'read',upTo:incomingId});
+  assert.equal((await owner.api('messages?notifications=1')).body.items[0].read,true);
+  assert.equal((await owner.api('messages?requests=count')).body.count,0);
+  assert.ok(!(await owner.api('messages')).body.threads.some(thread => thread.unread));
   assert.equal((await owner.api(threadPath+'&before='+incoming.body.messages[0].id)).body.messages[0].id,firstMessage.id);
   assert.equal((await owner.api(threadPath+'&after=-1')).status,400);
   assert.equal((await owner.api('messages',message,{Origin:'https://untrusted.example'})).status,403);
@@ -218,8 +277,36 @@ test('sessions, privacy, follower lists, messages, and request limits',async t =
   assert.equal(thirdSignup.status,200);
   assert.deepEqual((await third.api(threadPath)).body.messages,[]);
   assert.deepEqual((await third.api('messages')).body.threads,[]);
+  assert.deepEqual((await third.api('messages?notifications=1')).body.items,[]);
+  assert.equal((await third.api('messages',{peer,action:'read',upTo:incomingId})).status,400);
   assert.ok(!JSON.stringify((await third.api('state')).body).includes(message.text));
   assert.ok(!JSON.stringify((await owner.api('state')).body).includes(message.text));
+
+  const thirdId = thirdSignup.body.user.id;
+  assert.equal((await third.api('messages',{peer:originalId,action:'accept'})).status,409);
+  const intro = {peer,text:'Please read my draft',clientId:crypto.randomUUID()};
+  const simultaneous = await Promise.all([third.api('messages',intro),third.api('messages',{...intro,clientId:crypto.randomUUID()})]);
+  assert.deepEqual(simultaneous.map(r=>r.status).sort(),[200,403]);
+  assert.equal((await third.api(threadPath)).body.messages.length,1);
+  assert.equal((await browser.api('messages',{peer:thirdId,action:'decline'},accountHeaders)).body.request.status,'declined');
+  assert.equal((await browser.api('messages',{peer:thirdId,action:'decline'},accountHeaders)).status,200);
+  assert.equal((await third.api('messages',{...intro,clientId:crypto.randomUUID()})).status,403);
+  assert.equal((await browser.api('messages',{peer:thirdId,action:'accept'},accountHeaders)).status,409);
+  assert.equal((await browser.api('messages?requests=count',undefined,accountHeaders)).body.count,0);
+  assert.ok(!(await third.api('messages')).body.threads.length);
+  assert.equal((await third.api(threadPath)).body.request.status,'declined');
+  assert.ok(!(await browser.api('messages?notifications=1',undefined,accountHeaders)).body.items.some(item => item.peer === thirdId));
+
+  // A retry identifier cannot create an empty request for a different recipient.
+  assert.equal((await owner.api('messages',{...message,peer:thirdId})).status,409);
+  assert.equal((await third.api('messages?requests=count')).body.count,0);
+  assert.equal((await third.api('messages?peer='+originalId)).body.request.status,'new');
+
+  // Existing conversations do not gain an acceptance requirement on upgrade.
+  db.prepare('INSERT INTO fidle_direct_messages(sender_id,recipient_id,text,sent_at,client_id) VALUES (?,?,?,?,?)')
+    .run(originalId,thirdId,'An older conversation',1,crypto.randomUUID());
+  assert.equal((await third.api('messages?peer='+originalId)).body.request.status,'accepted');
+  assert.equal((await third.api('messages',{peer:originalId,text:'Still chatting',clientId:crypto.randomUUID()})).body.request.status,'accepted');
 
   const addExample = db.prepare('INSERT INTO fidle_direct_messages(sender_id,recipient_id,text,sent_at,client_id) VALUES (?,?,?,?,?)');
   for (let index = 0; index < 51; index++) addExample.run(originalId,peer,'Message '+index,Date.now()+index,crypto.randomUUID());
@@ -229,8 +316,31 @@ test('sessions, privacy, follower lists, messages, and request limits',async t =
   assert.equal(latest.messages.at(-1).text,'Message 50');
   const older = (await owner.api(threadPath+'&before='+latest.messages[0].id)).body;
   assert.equal(older.more,false);
-  assert.equal(older.messages.length,3);
+  assert.equal(older.messages.length,4);
   assert.equal(older.messages[0].id,firstMessage.id);
+
+  const setting = (action,enabled=true) => owner.api('messages',{peer:thirdId,action,enabled});
+  const fromThird = () => third.api('messages',{peer:originalId,text:'Hello again',clientId:crypto.randomUUID()});
+  for (const action of ['pin','favorite','mute']) assert.equal((await setting(action)).status,200);
+  const top = (await owner.api('messages')).body.threads[0];
+  assert.equal(top.peer,thirdId);
+  assert.equal(top.favorite,1);
+  assert.equal(top.pinned,1);
+  assert.equal(top.muted,1);
+  assert.equal((await owner.api('messages?requests=count')).body.count,0);
+  assert.ok(!(await owner.api('messages?notifications=1')).body.items.some(item=>item.peer===thirdId));
+  assert.ok(!(await third.api('messages?peer='+originalId)).body.settings.muted);
+  await setting('block');
+  assert.equal((await fromThird()).status,403);
+  assert.equal((await owner.api('messages',{peer:thirdId,text:'Blocked',clientId:crypto.randomUUID()})).status,403);
+  await setting('block',false);
+  await setting('mute',false);
+  assert.equal((await setting('delete')).status,200);
+  assert.deepEqual((await owner.api('messages?peer='+thirdId)).body.messages,[]);
+  assert.ok(!(await owner.api('messages')).body.threads.some(item=>item.peer===thirdId));
+  assert.equal((await third.api('messages?peer='+originalId)).body.messages.length,2);
+  assert.equal((await fromThird()).status,200);
+  assert.equal((await owner.api('messages?peer='+thirdId)).body.messages.length,1);
 
   const following = await owner.api('follow',{id:peer});
   assert.equal(following.body.writers[peer].followers,1);
@@ -263,6 +373,11 @@ test('sessions, privacy, follower lists, messages, and request limits',async t =
   const returningAccount = returning.headers.getSetCookie().find(cookie => cookie.startsWith('fidle-account=')).split(';')[0];
   const returningState = await fetch(origin+'/api/state',{headers:{cookie:returningAccount}});
   assert.equal((await returningState.json()).user.username,'pages_writer7');
+  const sw = await fetch(origin+'/sw.js');
+  assert.equal(sw.status,200);
+  assert.match(sw.headers.get('Content-Type'),/javascript/);
+  assert.match(sw.headers.get('Content-Security-Policy'),/worker-src 'self'/);
+  assert.equal((await fetch(origin+'/icon-unread.svg')).status,200);
   const page = await (await fetch(origin)).text();
   assert.match(page,/<script defer src="\.\/app.js">/);
 });

@@ -65,7 +65,7 @@ export function createService(state) {
     const communities = state.communities.filter(community => community.members.includes(user.id))
       .map(({id,name,description,ownerId,members}) => ({id,name,description,ownerId,count:members.length}));
     const allowed = new Set(communities.map(community => community.id));
-    const posts = state.posts.filter(post => !post.communityId || allowed.has(post.communityId)).map(({likes, baseLikes, ...post}) => ({
+    const posts = state.posts.filter(post => !post.communityId || allowed.has(post.communityId)).map(({likes, baseLikes, reports, ...post}) => ({
       ...post,
       spaceIds:post.spaceIds ?? (post.spaceId ? [post.spaceId] : []),
       suggestions:post.suggestions ?? [],
@@ -147,7 +147,7 @@ export function createService(state) {
       if (!types.includes(data.type)) fail(400, 'Choose a writing type.');
       const title = field(data,'title',90,false);
       const text = field(data,'text',4000);
-      state.posts.unshift({id:crypto.randomUUID(), userId:user.id, spaceIds, communityId, type:data.type, title, text, time:Date.now(), baseLikes:0, replies:[], suggestions:[], likes:[]});
+      state.posts.unshift({id:crypto.randomUUID(), userId:user.id, spaceIds, communityId, type:data.type, title, text, openToFeedback:data.openToFeedback === 'on', time:Date.now(), baseLikes:0, replies:[], suggestions:[], likes:[]});
     },
     community(user, data) {
       const name = field(data,'name',40);
@@ -214,6 +214,7 @@ export function createService(state) {
       const guest = record.guest === true;
       if (guest !== accountCookie && (!legacyGuest || legacyRecord)) {
         const user = state.users[record.userId];
+        if (user.banned) fail(403,"This profile is banned.");
         if (!guest || !legacyGuest) return {user,signedIn:!guest};
         // Upgrade a returning guest to a host-only cookie and retire the old credential.
         delete state.sessions[token];
@@ -262,9 +263,18 @@ export function createService(state) {
       const result = actions[action](user,data);
       return {changed:true,body:{...snapshot(user),...result}};
     }
-    if (!['like','save','reply','suggestion'].includes(action)) fail(404,'Page not found.');
+    if (!['like','save','reply','suggestion','report'].includes(action)) fail(404,'Page not found.');
     const post = state.posts.find(item => item.id === data.id);
     if (!post || (post.communityId && !memberCommunity(user,post.communityId))) fail(404,'Post not found.');
+    if (action === 'report') {
+      const reason = field(data,'reason',80);
+      const note = field(data,'note',400,false);
+      const reports = post.reports ??= [];
+      const prior = reports.find(r => r.writer === user.id);
+      const report = {id:crypto.randomUUID(),writer:user.id,reason,note,time:Date.now()};
+      if (prior) Object.assign(prior,report);
+      else reports.push(report);
+    }
     if (action === 'save' && post.communityId) fail(400,'This post is available inside its community.');
     if (action === 'like') toggle(post.likes,user.id);
     if (action === 'save') toggle(user.saved,post.id);

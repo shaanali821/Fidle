@@ -1,4 +1,8 @@
+const bell = document.querySelector('#bell');
+let bellUser, alerts = [], bellRequest = 0;
 const paths = {
+  bell:'<path d="M5 9a7 7 0 0 1 14 0c0 6 2 6 2 8H3c0-2 2-2 2-8ZM10 21a3 3 0 0 0 4 0"/>',
+  flag:'<path d="M5 21V4c5-5 9 4 15-1v11c-6 5-10-4-15 1"/>' ,
   feather:'<path d="M20.2 3.8a5.6 5.6 0 0 1 0 7.9L12 20H4v-8l8.3-8.2a5.6 5.6 0 0 1 7.9 0Z"/><path d="M16 8 2 22m7-7h8"/>',
   inbox:'<path d="M20 11.5a7.8 7.8 0 0 1-8 7.5H5l1.4-3.8A7.5 7.5 0 1 1 20 11.5Z"/><path d="M9 10h6m-6 3h4"/>',
   back:'<path d="M19 12H5m7 7-7-7 7-7"/>',
@@ -145,7 +149,8 @@ function renderPost(post) {
   const saved = state.user.saved.includes(post.id);
   return '<article class="post" id="post-' + post.id + '"><header class="post-head">' + avatar(writer)
     + '<div class="author-text"><a class="author-name" href="' + writerLink(writer) + '">' + escape(writer.name) + '</a><div class="post-meta">' + locations
-    + postDate(post) + '</div></div><span class="tag ' + types[post.type] + '">' + post.type + '</span></header>'
+    + postDate(post) + '</div></div><span class="tag ' + types[post.type] + '">' + post.type + '</span>'
+    + '<button class="icon-button report-flag" title="Report post" aria-label="Report post" data-action="report" data-id="' + post.id + '">' + icon('flag') + '</button></header>'
     + (post.openToFeedback ? '<p class="feedback-badge">Open to feedback</p>' : '')
     + '<div class="post-content"' + (!post.communityId && post.userId !== state.user.id ? ' data-reading-post="' + post.id + '"' : '') + '>'
     + (post.title ? '<h2 class="post-title">' + escape(post.title) + '</h2>' : '') + '<p class="post-copy ' + post.type.toLowerCase() + '">' + escape(post.text) + '</p></div>'
@@ -207,9 +212,9 @@ function explorePage() {
   const authors = [...new Set(publicPosts.map(post => post.userId))].filter(id => id !== state.user.id);
   const prompt = '<section class="prompt"><h2 class="prompt-label">' + icon('sparkles') + ' Writing prompt</h2><p>“' + dailyPrompt + '”</p>'
     + action('Try this prompt','prompt',{className:'panel-link',glyph:'edit'}) + '</section>';
-  const cards = state.spaces.map(space => '<article class="panel space-card">' + spaceIcon(space)
-    + '<h3><a class="text-link" href="' + spaceLink(space) + '">' + escape(space.name) + '</a></h3><p>' + escape(space.description) + '</p>'
-    + '<a class="button subtle" href="' + spaceLink(space) + '">Visit space ' + icon('arrow') + '</a></article>').join('');
+  const cards = state.spaces.map(space => '<a class="panel space-card" href="' + spaceLink(space) + '">' + spaceIcon(space)
+    + '<h3 class="text-link">' + escape(space.name) + '</h3><p>' + escape(space.description) + '</p>'
+    + '<span class="button subtle">Visit space ' + icon('arrow') + '</span></a>').join('');
   return '<h1 class="section-title">Explore</h1>' + prompt + '<div class="feed-head"><h2>Writing spaces</h2>'
     + action('Create a space','create-space',{className:'button subtle',glyph:'plus'}) + '</div><div class="space-grid">' + cards + '</div>'
     + '<section class="panel explore-writers"><h2>Discover writers</h2>' + authors.map(id => writerRow(state.writers[id])).join('') + '</section>';
@@ -372,8 +377,8 @@ function writerPage(writer) {
     + avatar(writer,'profile-avatar') + '<div class="profile-name"><h1>' + escape(writer.name) + '</h1><p>@' + escape(writer.handle)
     + '</p></div><div class="profile-controls">' + controls + '</div></div><div class="profile-stats" aria-label="Profile statistics">' + stats + '</div>'
     + (writer.bio ? '<p class="profile-bio">' + escape(writer.bio) + '</p>' : '') + profileMemberships(writer,own)
-    + (own ? '<div class="profile-account">' + (state.user.signedIn
-      ? action('Sign out','signout',{className:'button outline'})
+    + (own ? '<div class="profile-account">' + action('Suggestions · ' + received().length,'received',{className:'button subtle',glyph:'idea'}) + (state.user.signedIn
+      ? (state.user.admin ? action('Admin dashboard' + (state.user.reportCount ? ' · ' + state.user.reportCount + ' reports' : ''),'admin',{className:'button'}) : '') + action('Sign out','signout',{className:'button outline'})
       : '<a href="#signup" class="button subtle">Create an account</a>') + '</div>' : '') + '</div></section>'
     + featured + '<section aria-labelledby="profile-writing"><div class="profile-gallery-heading"><h2 id="profile-writing">Writing</h2>'
     + (own ? action('Write a post','compose',{className:'button subtle',glyph:'plus'}) : '') + '</div>'
@@ -445,6 +450,14 @@ function render() {
     arrive(main);
   }
   const needsUsername = state.user.needsUsername;
+  const account = state.user.signedIn && !needsUsername ? state.user.id : null;
+  if (account !== bellUser) {
+    bellUser = account;
+    browserNotifications.syncAccount(account);
+    bell.hidden = !account;
+    updateBell([]);
+    if (account) pollBell();
+  }
   if (needsUsername && !main.querySelector('[data-form="auth/username"]')) {
     if (dialog.open) dialog.close();
     document.querySelector('.layout').classList.remove('community-layout');
@@ -592,13 +605,18 @@ function draftKey(community, source) {
 }
 
 function compose(spaceId, prompt = false, community, draft) {
+  if (!state.user.signedIn) {
+    openDialog('Sign in to write','<div class="profile-account"><a class="button primary" href="#signin">Sign in</a><a class="button outline" href="#signup">Create account</a></div>','Sign in to publish a post on Fidle.');
+    return;
+  }
   const spaces = joinedSpaces();
   const spaceOptions = spaces.map(space => '<label><input type="checkbox" name="spaceIds" value="' + space.id + '"'
     + (!prompt && space.id === spaceId ? ' checked' : '') + '>' + spaceIcon(space) + '<span>' + escape(space.name) + '</span></label>').join('');
   const shareTo = community ? '<input type="hidden" name="communityId" value="' + community.id + '">' : '<fieldset class="space-options"><legend>Also share to writing spaces (optional)</legend>'
     + (spaces.length ? '<div class="space-options-list">' + spaceOptions + '</div>' : '<p>Join a writing space to share posts there.</p>') + '</fieldset>';
   const defaultType = {poetry:'Poetry',fiction:'Fiction',prompts:prompt ? 'Thought' : 'Prompt'}[spaceId] || 'Thought';
-  const typeSelect = '<label>Writing type<select name="type">' + Object.keys(types).map(type => '<option' + (type === defaultType ? ' selected' : '') + '>' + type + '</option>').join('') + '</select></label>';
+  const typeSelect = '<fieldset class="writing-kinds"><legend>Writing type</legend><div>' + Object.entries(types).map(([type,tone],i) =>
+    '<label><input type="radio" name="type" value="' + type + '"' + (type === defaultType ? ' checked' : '') + '><span class="' + tone + '">' + icon(['feather','idea','book','sparkles'][i]) + type + '</span></label>').join('') + '</div></fieldset>';
   const audience = community ? 'Private · ' + community.name : 'Public feed';
   openDialog(draft ? 'Prepare a public copy' : community ? 'Write a private group post' : 'Write a post',
     form('post','<p class="audience-label"><strong>Visible to:</strong> ' + escape(audience) + '</p>'
@@ -723,6 +741,36 @@ document.addEventListener('click',async event => {
       button.disabled = true;
       await fidleConnection.signIn(id);
     }
+    else if (name === 'report') {
+      openDialog('Report post',form('report','<input type="hidden" name="id" value="' + escape(id) + '"><label>Reason<select name="reason"><option>Inappropriate content</option><option>Harassment or hate</option><option>Spam</option><option>Plagiarism</option><option>Other</option></select></label><label>Details (optional)<textarea name="note" maxlength="400"></textarea></label>','Send report'),'Only the Fidle admin can review your report.');
+    }
+    else if (name === 'notifications') {
+      openDialog('Notifications','<div class="alerts" role="region" aria-label="Recent activity">Loading…</div>');
+      await pollBell();
+    }
+    else if (name === 'browser-notifications') await browserNotifications.open();
+    else if (name === 'read-all') {
+      const ids = alerts.filter(a => !a.read).map(a => a.id);
+      for (let i=0;i<ids.length;i+=300) await fetchBell(ids.slice(i,i+300));
+      drawAlerts();
+    }
+    else if (name === 'open-alert') {
+      const item = alerts.find(a => a.id === id);
+      if (!item) return;
+      if (!item.read) await fetchBell([id]);
+      if (item.kind === 'report') return await openAdmin(id);
+      await refresh();
+      const post = state.posts.find(p => p.id === item.postId);
+      if (!post) { dialog.close(); return notice('Post no longer available.'); }
+      showActivity(post,item.kind,id);
+    }
+    else if (name === 'received') showReceived();
+    else if (name === 'read-feedback') {
+      const item = received().find(x => x.reply.id === id);
+      if (!item) return notice('Suggestion no longer available.');
+      showActivity(item.post,'suggestion',id);
+    }
+    else if (name === 'admin') await openAdmin();
     else if (name === 'compose') {
       const [page,routeId] = locationRoute().split('/');
       const privateId = page === 'community' ? routeId : page === 'post' ? state.posts.find(post => post.id === routeId)?.communityId : undefined;
@@ -760,6 +808,7 @@ document.addEventListener('click',async event => {
     else if (name === 'followers' || name === 'following') await showConnections(id,name);
     else if (name === 'older-messages') directMessages.older();
     else if (name === 'signout') {
+      await browserNotifications.signOut();
       await mutate('auth/signout',{});
       location.hash = 'signin';
       notice('Signed out.');
@@ -830,6 +879,7 @@ document.addEventListener('submit',async event => {
   submit.disabled = true;
   try {
     const result = await mutate(name,data);
+    if (name === 'report') notice('Report sent to the admin.');
     if (name === 'reply' || name === 'suggestion') {
       if (target.isConnected && dialog.open) postDiscussion(data.id,name === 'suggestion');
     }
@@ -914,6 +964,9 @@ document.addEventListener('visibilitychange',() => {
   pollChat();
   directMessages.poll();
 });
+setInterval(() => { if (!document.hidden) pollBell(); },15000);
+window.addEventListener('focus',pollBell);
+document.addEventListener('visibilitychange',() => { if (!document.hidden) pollBell(); });
 setInterval(pollChat,2000);
 setInterval(directMessages.poll,3500);
 async function connect() {
@@ -930,3 +983,166 @@ async function connect() {
   }
 }
 connect();
+
+async function openAdmin(reportId) {
+  async function query(change) {
+    const response = await fidleConnection.request('/api/admin',change && {
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(change)
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    return result;
+  }
+  let data = await query();
+  openDialog('Admin dashboard','<div class="dialog-form moderation"><select aria-label="View"><option>Reports</option><option>Posts</option><option>Writers</option><option>Banned</option></select><input type="search" aria-label="Search" placeholder="Search by title, text or writer"><p role="status"></p><div class="mod-list"></div></div>','Deleting a post is permanent. Banning a writer leaves their posts in place.');
+  const panel = dialog.querySelector('.moderation');
+  const search = panel.querySelector('input');
+  const view = panel.querySelector('select');
+  const list = panel.querySelector('.mod-list');
+  const status = panel.querySelector('[role=status]');
+  if (!data.posts.some(p => p.reports.length)) view.value = 'Posts';
+  let busy = false;
+  function draw() {
+    const authors = new Map(data.writers.map(w => [w.id,w]));
+    const queue = view.value === 'Reports';
+    const posts = queue || view.value === 'Posts';
+    const rows = queue ? data.posts.flatMap(p => p.reports.map(report => ({...p,report}))).sort((a,b)=>b.report.time-a.report.time) : posts ? data.posts : data.writers.filter(w => view.value !== 'Banned' || w.banned);
+    const term = search.value.trim().toLowerCase();
+    list.replaceChildren();
+    for (const row of rows) {
+      const writer = posts ? authors.get(row.userId) : row;
+      const label = writer ? writer.name + ' · @' + writer.handle + (writer.banned ? ' · Banned' : writer.registered ? '' : ' · Guest') : 'Sample writing';
+      if (![label,row.title,row.text,row.report?.reason,row.report?.note].join(' ').toLowerCase().includes(term)) continue;
+      const card = document.createElement('article');
+      card.innerHTML = '<div class="post-meta">' + escape(label) + (row.group ? ' · Private group' : '') + '</div>'
+        + (posts ? '<strong>' + escape(row.title || 'Untitled') + '</strong><p>' + escape(row.text) + '</p>' : '');
+      if (queue) {
+        if (row.report.id === reportId) card.classList.add('selected-report');
+        const report = document.createElement('div');
+        report.className = 'chosen-feedback';
+        report.textContent = row.report.reason + ' · ' + new Date(row.report.time).toLocaleString() + (row.report.note ? ' — ' + row.report.note : '');
+        card.prepend(report);
+        control('Resolve','resolve',row.report.id,'Close this report and keep the post?');
+      }
+      function control(title,operation,id,prompt) {
+        const button = document.createElement('button');
+        button.className = 'button outline';
+        button.textContent = title;
+        button.onclick = async () => {
+          if (busy || !confirm(prompt)) return;
+          busy = true;
+          status.textContent = 'Saving…';
+          try {
+            data = await query({operation,id});
+            draw();
+            status.textContent = {resolve:'Report closed.',delete:'Post deleted.',ban:'Writer banned.',unban:'Ban lifted.'}[operation];
+            pollBell();
+            refresh().catch(() => {});
+          } catch (error) { status.textContent = error.message; }
+          finally { busy = false; }
+        };
+        card.append(button);
+      }
+      if (posts) control('Delete post','delete',row.id,'Permanently delete “' + (row.title || row.text.slice(0,60)) + '” and its replies?');
+      if (writer && writer.id !== state.user.id) {
+        const verb = writer.banned ? 'Unban' : 'Ban';
+        control(verb + ' writer',verb.toLowerCase(),writer.id,verb + ' @' + writer.handle + '?');
+      }
+      list.append(card);
+    }
+    status.textContent = list.childElementCount + ' results';
+    list.scrollTop = 0;
+  }
+  search.oninput = view.onchange = draw;
+  draw();
+  if (reportId) {
+    const selected = list.querySelector('.selected-report');
+    if (selected) selected.scrollIntoView({block:'center'});
+    else status.textContent = 'This report has already been reviewed.';
+  }
+}
+
+function received() {
+  return state.posts.filter(p => p.userId === state.user.id)
+    .flatMap(post => post.suggestions.map(reply => ({post,reply})))
+    .sort((a,b) => b.reply.time - a.reply.time);
+}
+
+function showReceived() {
+  const rows = received().map(({post,reply}) => {
+    const author = state.writers[reply.userId];
+    return '<button type="button" class="feedback-item" data-action="read-feedback" data-id="' + escape(reply.id) + '">'
+      + '<small>' + escape(author.name) + ' · ' + escape(new Date(reply.time).toLocaleDateString()) + '</small>'
+      + '<strong>' + escape(post.title || post.text.slice(0,60)) + '</strong><span>' + escape(reply.text) + '</span></button>';
+  });
+  openDialog('Suggestions received',rows.join('') || '<p class="section-note">Suggestions on your writing will appear here.</p>',
+    rows.length ? 'Select a suggestion to open it on your post.' : '');
+}
+
+function showActivity(post,kind,id) {
+  dialog.close();
+  if (locationRoute() !== 'post/' + post.id) history.pushState(null,'','#post/' + post.id);
+  render();
+  window.scrollTo(0,0);
+  if (kind === 'like') return;
+  const suggested = kind === 'suggestion';
+  postDiscussion(post.id,suggested);
+  const index = (suggested ? post.suggestions : post.replies).findIndex(item => item.id === id);
+  const match = dialog.querySelectorAll('.reply')[index];
+  if (!match) return;
+  match.classList.add('chosen-feedback');
+  match.tabIndex = -1;
+  match.focus({preventScroll:true});
+  match.scrollIntoView({block:'center'});
+}
+
+function updateBell(items) {
+  alerts = items;
+  const count = items.filter(item => !item.read).length;
+  browserNotifications.badge(count);
+  const badge = bell.querySelector('.bell-count');
+  badge.hidden = !count;
+  badge.textContent = count > 99 ? '99+' : count;
+  bell.setAttribute('aria-label',count ? 'Notifications, ' + count + ' unread' : 'Notifications');
+}
+
+async function fetchBell(ids) {
+  const account = bellUser;
+  const request = ++bellRequest;
+  const response = await fidleConnection.request('/api/notifications',ids?.length ? {
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids})
+  } : undefined);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  if (request === bellRequest && account === bellUser) updateBell(data.items);
+}
+
+async function pollBell() {
+  if (!bellUser) return;
+  try {
+    await fetchBell();
+    drawAlerts();
+  } catch {
+    const panel = dialog.querySelector('.alerts');
+    if (panel && dialog.open) panel.textContent = 'Couldn’t refresh notifications. Reopen the bell to try again.';
+  }
+}
+
+function drawAlerts() {
+  const panel = dialog.querySelector('.alerts');
+  if (!panel || !dialog.open) return;
+  const verbs = {like:'liked your post',reply:'replied to your post',suggestion:'suggested an edit',report:'New post report'};
+  const symbols = {like:'heart',reply:'comment',suggestion:'idea',report:'flag'};
+  const unread = alerts.filter(a => !a.read).length;
+  const settings = '<div class="alerts-head">' + action('Browser notifications','browser-notifications',{className:'button subtle'}) + '</div>';
+  const html = settings + ((unread ? '<div class="alerts-head"><strong>' + unread + ' unread</strong>' +
+    action('Mark all as read','read-all',{className:'button subtle'}) + '</div>' : '')
+    + (alerts.map(a => '<button type="button" data-action="open-alert" data-id="' + escape(a.id) + '" class="alert-row' + (a.read ? '' : ' unread') + '">'
+      + '<span class="alert-symbol">' + icon(symbols[a.kind]) + '</span><span><strong>'
+      + (a.kind === 'report' ? '' : escape(a.author) + ' ') + verbs[a.kind] + '</strong>'
+      + '<span class="alert-title">' + escape(a.title) + '</span>'
+      + (a.preview ? '<span class="alert-preview">' + escape(a.preview) + '</span>' : '')
+      + '<small>' + escape(relativeTime(a.time)) + '</small></span></button>').join('')
+      || '<p class="section-note">No notifications yet. Likes, replies and suggestions will appear here. Message alerts appear in Messages.</p>'));
+  if (panel.innerHTML !== html) panel.innerHTML = html;
+}
